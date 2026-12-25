@@ -20,6 +20,78 @@ specific to the operating system on which you want to run it.
 The basics for building VirtualBox are described on the [build
 instructions](https://www.virtualbox.org/wiki/Build_instructions) page.
 
+## macOS build-readiness notes
+
+Local inspection of this checkout shows that the source tree supports building a
+macOS `VirtualBox.app`, including Apple-silicon targets, but this checkout is not
+build-ready as-is.
+
+What is present in the source:
+
+- `darwin.amd64` and `darwin.arm64` build targets.
+- Qt GUI bundle rules for `VirtualBox.app`, `VirtualBoxVM.app`, and helper bundles.
+- Darwin installer targets for `VirtualBox.pkg`, `VirtualBox.mpkg`, and `VirtualBox.dmg`.
+- A modern-Xcode macOS deployment target of macOS 11.0 / Big Sur.
+- Apple-silicon virtualization through Hypervisor.framework in forced driverless mode.
+
+Blockers observed during a local `configure.py` probe on macOS 27.2.1 / arm64 with
+Xcode 27.3:
+
+- The required `kBuild/` submodule is empty; no `kmk` is available.
+- `configure.py` fails its Xcode/Command Line Tools path check even though Xcode is installed.
+- NASM or YASM is missing; one of them is required.
+- The Qt GUI probe failed with the installed Homebrew Qt 6.12.1, disabling `VBOX_WITH_QTGUI`.
+- Python `packaging` is missing, disabling Python bindings.
+- gSOAP sources are missing, disabling webservices.
+- This checkout also lacks `tools/env.sh` and `tools/Makefile.kmk`, so the internal
+  `tools/env.sh` / `kmk -C tools fetch` workflow is not available here.
+
+Before building, provide/fix:
+
+1. kBuild / `kmk` for `darwin.arm64`.
+2. NASM or YASM.
+3. A valid Xcode/CLT toolchain path for `configure.py`.
+4. A working Qt 6 installation; the tree expects an Oracle-patched Qt 6.8 package,
+   or corrected Homebrew Qt framework/libexec paths.
+5. Required fetched macOS devtools, or disable optional features such as 3D/OpenGL.
+6. Python `packaging` if Python bindings are wanted.
+
+External-developer build flow after fixing dependencies:
+
+```sh
+python3 configure.py \
+  --build-target=darwin \
+  --build-arch=arm64 \
+  --build-type=release \
+  --with-macossdk-path="$(xcrun --show-sdk-path)" \
+  --with-qt-path=/path/to/working/Qt6 \
+  --disable-hardening
+
+source env.sh
+kmk
+```
+
+Expected build outputs are roughly:
+
+```text
+out/darwin.arm64/release/dist/VirtualBox.app
+out/darwin.arm64/release/dist/VirtualBox-<version>-r<revision>.dmg
+```
+
+Important caveats:
+
+- The probe detected an OSE build because the PUEL Extension Pack is absent.
+- Apple-silicon builds target ARM guests by default; x86-on-ARM is not enabled in
+  the default GUI configuration.
+- Local development builds may use ad-hoc signing and disabled hardening, but a
+  distributable app needs appropriate Apple signing, entitlements, provisioning,
+  and notarization.
+- macOS 27 / Xcode 27 / Qt 6.12 / Python 3.15 are newer than the verified
+  toolchain assumptions in this checkout; a full build remains unverified.
+
+For a proposed feature to run full x86 VMs on Apple-silicon hosts using QEMU, see
+[doc/qemu-x86-on-arm-plan.md](doc/qemu-x86-on-arm-plan.md).
+
 ## Documentation
 
 The [VirtualBox User
