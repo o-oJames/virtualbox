@@ -609,6 +609,11 @@ endif
 VBOX_PATH_QEMU_SYSTEM_X86_64 ?= /opt/homebrew/bin/qemu-system-x86_64
 VBOX_QEMU_MIN_VERSION ?= 9.0.0
 VBOX_QEMU_MAX_TESTED_VERSION ?= 11.2.0
+# Optional explicit path to the OVMF (EDK2) x86_64 firmware code image used for
+# EFI boot with the QEMU backend.  When empty the backend auto-discovers
+# edk2-x86_64-code.fd next to the QEMU binary (share/qemu).  A per-VM variable
+# store is created at runtime; see doc/qemu-x86-on-arm-phase2-design.md.
+VBOX_PATH_QEMU_OVMF_CODE ?=
 # Makes ARM emulation on x86 hosts available in the GUI.
 if1of ($(KBUILD_TARGET).$(KBUILD_TARGET_ARCH), empty-set)
  VBOX_WITH_ARM_ON_X86_ENABLED = 1

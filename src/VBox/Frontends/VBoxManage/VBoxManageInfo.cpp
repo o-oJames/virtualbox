@@ -1259,6 +1259,35 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
     }
     SHOW_UTF8_STRING("chipset", Info::tr("Chipset:"), pszChipsetType);
 
+    VMExecutionBackend_T execBackend = VMExecutionBackend_VirtualBox;
+    CHECK_ERROR2I_RET(platform, COMGETTER(ExecutionBackend)(&execBackend), hrcCheck);
+    const char *pszExecBackend = execBackend == VMExecutionBackend_QEMU ? "qemu" : "virtualbox";
+    SHOW_UTF8_STRING("executionBackend", Info::tr("Execution backend:"), pszExecBackend);
+    if (execBackend == VMExecutionBackend_QEMU)
+    {
+        Bstr bstrQemuMachine;
+        platform->COMGETTER(QemuMachineType)(bstrQemuMachine.asOutParam());
+        Utf8Str strQemuMachine(bstrQemuMachine);
+        if (strQemuMachine.isEmpty())
+            strQemuMachine = chipsetType == ChipsetType_ICH9 ? "q35" : "pc";
+        SHOW_UTF8_STRING("qemuMachine", Info::tr("QEMU machine:"), strQemuMachine.c_str());
+
+        Bstr bstrQemuCpuModel;
+        platform->COMGETTER(QemuCpuModel)(bstrQemuCpuModel.asOutParam());
+        Utf8Str strQemuCpuModel(bstrQemuCpuModel);
+        if (strQemuCpuModel.isEmpty())
+            strQemuCpuModel = "max";
+        SHOW_UTF8_STRING("qemuCpuModel", Info::tr("QEMU CPU model:"), strQemuCpuModel.c_str());
+
+        Bstr bstrQemuDisplay;
+        platform->COMGETTER(QemuDisplay)(bstrQemuDisplay.asOutParam());
+        Utf8Str strQemuDisplay(bstrQemuDisplay);
+        if (strQemuDisplay.isEmpty())
+            strQemuDisplay = "VNC";
+        SHOW_UTF8_STRING("qemuDisplay", Info::tr("QEMU display:"), strQemuDisplay.c_str());
+        SHOW_UTF8_STRING("qemuAccelerator", Info::tr("QEMU accelerator:"), "tcg");
+    }
+
     FirmwareType_T firmwareType;
     CHECK_ERROR2I_RET(firmwareSettings, COMGETTER(FirmwareType)(&firmwareType), hrcCheck);
     const char *pszFirmwareType;

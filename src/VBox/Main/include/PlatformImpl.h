@@ -86,6 +86,14 @@ public:
     HRESULT setIommuType(IommuType_T aIommuType);
     HRESULT getRTCUseUTC(BOOL *aRTCUseUTC);
     HRESULT setRTCUseUTC(BOOL aRTCUseUTC);
+    HRESULT getExecutionBackend(VMExecutionBackend_T *aExecutionBackend);
+    HRESULT setExecutionBackend(VMExecutionBackend_T aExecutionBackend);
+    HRESULT getQemuMachineType(com::Utf8Str &aQemuMachineType);
+    HRESULT setQemuMachineType(const com::Utf8Str &aQemuMachineType);
+    HRESULT getQemuCpuModel(com::Utf8Str &aQemuCpuModel);
+    HRESULT setQemuCpuModel(const com::Utf8Str &aQemuCpuModel);
+    HRESULT getQemuDisplay(com::Utf8Str &aQemuDisplay);
+    HRESULT setQemuDisplay(const com::Utf8Str &aQemuDisplay);
 
 private:
 

@@ -33,6 +33,7 @@
 #include "PlatformX86Impl.h"
 #include "PlatformPropertiesImpl.h"
 #include "MachineImpl.h"
+#include "Global.h"
 #include "LoggingNew.h"
 
 #include "AutoStateDep.h"
@@ -462,6 +463,182 @@ HRESULT Platform::setRTCUseUTC(BOOL aRTCUseUTC)
     return S_OK;
 }
 
+HRESULT Platform::getExecutionBackend(VMExecutionBackend_T *aExecutionBackend)
+{
+    /* sanity */
+    AutoCaller autoCaller(this);
+    AssertComRCReturnRC(autoCaller.hrc());
+
+    AutoReadLock alock(this COMMA_LOCKVAL_SRC_POS);
+
+    *aExecutionBackend = m->bd->enmExecutionBackend;
+
+    return S_OK;
+}
+
+HRESULT Platform::setExecutionBackend(VMExecutionBackend_T aExecutionBackend)
+{
+    /* sanity */
+    AutoCaller autoCaller(this);
+    AssertComRCReturnRC(autoCaller.hrc());
+
+    if (   aExecutionBackend != VMExecutionBackend_VirtualBox
+        && aExecutionBackend != VMExecutionBackend_QEMU)
+        return setError(E_INVALIDARG, tr("Invalid execution backend value %d"), (int)aExecutionBackend);
+
+    /* the machine needs to be mutable */
+    AutoMutableStateDependency adep(mParent);
+    if (FAILED(adep.hrc())) return adep.hrc();
+
+    AutoWriteLock alock(this COMMA_LOCKVAL_SRC_POS);
+
+    if (aExecutionBackend == m->bd->enmExecutionBackend)
+        return S_OK;
+
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (aExecutionBackend == VMExecutionBackend_QEMU)
+    {
+        if (!Global::i_isQemuBackendAvailable())
+            return setError(VBOX_E_PLATFORM_ARCH_NOT_SUPPORTED,
+                            tr("The QEMU execution backend is not available on this host"));
+        if (m->bd->architectureType != PlatformArchitecture_x86)
+            return setError(VBOX_E_PLATFORM_ARCH_NOT_SUPPORTED,
+                            tr("The QEMU execution backend requires an x86 platform architecture"));
+    }
+#else
+    if (aExecutionBackend == VMExecutionBackend_QEMU)
+        return setError(VBOX_E_PLATFORM_ARCH_NOT_SUPPORTED,
+                        tr("The QEMU execution backend is not available in this build"));
+#endif
+
+    m->bd.backup();
+    m->bd->enmExecutionBackend = aExecutionBackend;
+
+    alock.release();
+
+    AutoWriteLock mlock(mParent COMMA_LOCKVAL_SRC_POS);
+    mParent->i_setModified(Machine::IsModified_Platform);
+    mlock.release();
+
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    /* When reverting to the native backend, drop the legacy prototype
+     * ExtraData switch so the formal attribute is the single source of truth.
+     * Best effort; ignore the result. */
+    if (aExecutionBackend == VMExecutionBackend_VirtualBox)
+        mParent->setExtraData(QEMU_EXTRADATA_ENABLED, com::Utf8Str(""));
+#endif
+
+    return S_OK;
+}
+
+HRESULT Platform::getQemuMachineType(com::Utf8Str &aQemuMachineType)
+{
+    AutoCaller autoCaller(this);
+    AssertComRCReturnRC(autoCaller.hrc());
+
+    AutoReadLock alock(this COMMA_LOCKVAL_SRC_POS);
+
+    aQemuMachineType = m->bd->strQemuMachineType;
+
+    return S_OK;
+}
+
+HRESULT Platform::setQemuMachineType(const com::Utf8Str &aQemuMachineType)
+{
+    AutoCaller autoCaller(this);
+    AssertComRCReturnRC(autoCaller.hrc());
+
+    AutoMutableStateDependency adep(mParent);
+    if (FAILED(adep.hrc())) return adep.hrc();
+
+    AutoWriteLock alock(this COMMA_LOCKVAL_SRC_POS);
+
+    if (aQemuMachineType != m->bd->strQemuMachineType)
+    {
+        m->bd.backup();
+        m->bd->strQemuMachineType = aQemuMachineType;
+
+        alock.release();
+
+        AutoWriteLock mlock(mParent COMMA_LOCKVAL_SRC_POS);
+        mParent->i_setModified(Machine::IsModified_Platform);
+    }
+
+    return S_OK;
+}
+
+HRESULT Platform::getQemuCpuModel(com::Utf8Str &aQemuCpuModel)
+{
+    AutoCaller autoCaller(this);
+    AssertComRCReturnRC(autoCaller.hrc());
+
+    AutoReadLock alock(this COMMA_LOCKVAL_SRC_POS);
+
+    aQemuCpuModel = m->bd->strQemuCpuModel;
+
+    return S_OK;
+}
+
+HRESULT Platform::setQemuCpuModel(const com::Utf8Str &aQemuCpuModel)
+{
+    AutoCaller autoCaller(this);
+    AssertComRCReturnRC(autoCaller.hrc());
+
+    AutoMutableStateDependency adep(mParent);
+    if (FAILED(adep.hrc())) return adep.hrc();
+
+    AutoWriteLock alock(this COMMA_LOCKVAL_SRC_POS);
+
+    if (aQemuCpuModel != m->bd->strQemuCpuModel)
+    {
+        m->bd.backup();
+        m->bd->strQemuCpuModel = aQemuCpuModel;
+
+        alock.release();
+
+        AutoWriteLock mlock(mParent COMMA_LOCKVAL_SRC_POS);
+        mParent->i_setModified(Machine::IsModified_Platform);
+    }
+
+    return S_OK;
+}
+
+HRESULT Platform::getQemuDisplay(com::Utf8Str &aQemuDisplay)
+{
+    AutoCaller autoCaller(this);
+    AssertComRCReturnRC(autoCaller.hrc());
+
+    AutoReadLock alock(this COMMA_LOCKVAL_SRC_POS);
+
+    aQemuDisplay = m->bd->strQemuDisplay;
+
+    return S_OK;
+}
+
+HRESULT Platform::setQemuDisplay(const com::Utf8Str &aQemuDisplay)
+{
+    AutoCaller autoCaller(this);
+    AssertComRCReturnRC(autoCaller.hrc());
+
+    AutoMutableStateDependency adep(mParent);
+    if (FAILED(adep.hrc())) return adep.hrc();
+
+    AutoWriteLock alock(this COMMA_LOCKVAL_SRC_POS);
+
+    if (aQemuDisplay != m->bd->strQemuDisplay)
+    {
+        m->bd.backup();
+        m->bd->strQemuDisplay = aQemuDisplay;
+
+        alock.release();
+
+        AutoWriteLock mlock(mParent COMMA_LOCKVAL_SRC_POS);
+        mParent->i_setModified(Machine::IsModified_Platform);
+    }
+
+    return S_OK;
+}
+
 
 // public methods only for internal purposes
 ////////////////////////////////////////////////////////////////////////////////
@@ -793,6 +970,15 @@ HRESULT Platform::i_applyDefaults(GuestOSType *aOsType)
     m->bd->chipsetType = enmChipsetType;
     m->bd->iommuType   = enmIommuType;
     m->bd->fRTCUseUTC  = fRTCUseUTC;
+
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    /* On Apple-silicon hosts an x86 guest can only be executed by the QEMU
+     * backend, so select it by default for newly created / defaulted x86 VMs.
+     * The native VirtualBox VMM remains the default everywhere else. */
+    if (   m->bd->architectureType == PlatformArchitecture_x86
+        && Global::i_isQemuBackendAvailable())
+        m->bd->enmExecutionBackend = VMExecutionBackend_QEMU;
+#endif
 
     alock.release();
 

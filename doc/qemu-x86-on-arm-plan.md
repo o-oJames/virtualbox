@@ -1370,6 +1370,12 @@ Existing ARM VMs unaffected.
 
 ### Phase 2: Settings, API, and GUI selector
 
+Status: **completed 2026-12-27 — acceptance passed.** Formal backend API/XML,
+VBoxManage options, OVMF EFI, audio/virtio-scsi/NAT-forwarding mapping and
+validation verified headlessly; GUI selector/warning implemented (Qt GUI build
+not exercised in the dev environment). Design and results:
+`doc/qemu-x86-on-arm-phase2-design.md`.
+
 Duration estimate: 6–10 weeks.
 
 Tasks:

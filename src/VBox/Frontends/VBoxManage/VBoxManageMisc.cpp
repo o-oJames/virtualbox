@@ -283,12 +283,15 @@ static const RTGETOPTDEF g_aCreateVMOptions[] =
     { "-password",               'w', RTGETOPT_REQ_STRING },
     { "--platform-architecture", 'a', RTGETOPT_REQ_STRING },
     { "--platform-arch",         'a', RTGETOPT_REQ_STRING }, /* Shorter. */
+    { "--execution-backend",     'e', RTGETOPT_REQ_STRING },
 };
 
 RTEXITCODE handleCreateVM(HandlerArg *a)
 {
     HRESULT hrc;
     PlatformArchitecture_T platformArch = PlatformArchitecture_None;
+    VMExecutionBackend_T enmExecBackend = VMExecutionBackend_VirtualBox;
+    bool fExecBackendSpecified = false;
     Bstr bstrBaseFolder;
     Bstr bstrName;
     Bstr bstrOsTypeId;
@@ -359,6 +362,17 @@ RTEXITCODE handleCreateVM(HandlerArg *a)
                     platformArch = PlatformArchitecture_ARM;
                 else
                     return errorArgument(Misc::tr("Invalid --platform-architecture argument '%s'"), ValueUnion.psz);
+                break;
+
+            case 'e':   // --execution-backend
+                if (!RTStrICmp(ValueUnion.psz, "qemu"))
+                    enmExecBackend = VMExecutionBackend_QEMU;
+                else if (!RTStrICmp(ValueUnion.psz, "virtualbox"))
+                    enmExecBackend = VMExecutionBackend_VirtualBox;
+                else
+                    return errorArgument(Misc::tr("Invalid --execution-backend argument '%s' (use qemu or virtualbox)"),
+                                         ValueUnion.psz);
+                fExecBackendSpecified = true;
                 break;
 
             default:
@@ -437,6 +451,13 @@ RTEXITCODE handleCreateVM(HandlerArg *a)
                                         bstrPasswordId.raw(),
                                         Bstr(strPassword).raw(),
                                         machine.asOutParam()));
+
+        if (fExecBackendSpecified)
+        {
+            ComPtr<IPlatform> platform;
+            CHECK_ERROR_BREAK(machine, COMGETTER(Platform)(platform.asOutParam()));
+            CHECK_ERROR_BREAK(platform, COMSETTER(ExecutionBackend)(enmExecBackend));
+        }
 
         CHECK_ERROR_BREAK(machine, SaveSettings());
         if (fDefault)

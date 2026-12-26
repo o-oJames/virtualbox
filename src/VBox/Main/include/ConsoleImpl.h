@@ -394,6 +394,7 @@ private:
     // wrapped IConsole properties
     HRESULT getMachine(ComPtr<IMachine> &aMachine);
     HRESULT getState(MachineState_T *aState);
+    HRESULT getExecutionBackend(VMExecutionBackend_T *aExecutionBackend);
     HRESULT getGuest(ComPtr<IGuest> &aGuest);
     HRESULT getKeyboard(ComPtr<IKeyboard> &aKeyboard);
     HRESULT getMouse(ComPtr<IMouse> &aMouse);

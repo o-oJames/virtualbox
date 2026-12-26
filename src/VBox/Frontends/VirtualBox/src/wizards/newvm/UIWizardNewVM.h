@@ -118,6 +118,10 @@ public:
         bool EFIEnabled() const;
         void setEFIEnabled(bool fEnabled);
 
+        /** Experimental QEMU x86-on-ARM execution backend selection. */
+        bool qemuBackend() const;
+        void setQemuBackend(bool fEnabled);
+
         QString ISOFilePath() const;
         void setISOFilePath(const QString &strISOFilePath);
 
@@ -223,6 +227,8 @@ private:
        bool m_fInstallGuestAdditions;
        bool m_fSkipUnattendedInstall;
        bool m_fEFIEnabled;
+       /** Whether the experimental QEMU execution backend is selected. */
+       bool m_fQemuBackend;
 
        int m_iCPUCount;
        int m_iMemorySize;

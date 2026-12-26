@@ -1064,8 +1064,10 @@ HRESULT SystemProperties::getSupportedPlatformArchitectures(std::vector<Platform
     if (FAILED(hrc) || !bstrEnableX86OnArm.equals("1"))
     {
 # ifdef VBOX_WITH_QEMU_X86_ON_ARM
-        /* The QEMU execution backend also makes x86 guests available on ARM. */
-        if (!Global::i_isQemuBackendEnabled(mParent, NULL /*pMachine*/))
+        /* The QEMU execution backend makes x86 guests available on ARM when it
+         * is compiled in (available) or explicitly enabled via ExtraData. */
+        if (   !Global::i_isQemuBackendAvailable()
+            && !Global::i_isQemuBackendEnabled(mParent, NULL /*pMachine*/))
 # endif
         {
             Assert(aSupportedPlatformArchitectures[0] == PlatformArchitecture_x86);
@@ -1083,6 +1085,17 @@ HRESULT SystemProperties::getSupportedPlatformArchitectures(std::vector<Platform
         if (aSupportedPlatformArchitectures[1] == PlatformArchitecture_ARM)
             aSupportedPlatformArchitectures.erase(std::next(aSupportedPlatformArchitectures.begin()));
     }
+#endif
+    return S_OK;
+}
+
+HRESULT SystemProperties::getSupportedExecutionBackends(std::vector<VMExecutionBackend_T> &aSupportedExecutionBackends)
+{
+    aSupportedExecutionBackends.clear();
+    aSupportedExecutionBackends.push_back(VMExecutionBackend_VirtualBox);
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (Global::i_isQemuBackendAvailable())
+        aSupportedExecutionBackends.push_back(VMExecutionBackend_QEMU);
 #endif
     return S_OK;
 }

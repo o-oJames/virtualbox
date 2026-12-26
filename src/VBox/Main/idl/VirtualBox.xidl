@@ -7684,6 +7684,56 @@
         the time in UTC.
       </desc>
     </attribute>
+    <attribute name="executionBackend" type="VMExecutionBackend">
+      <desc>
+        The execution backend used to run this VM.  See <link to="VMExecutionBackend"/>.
+
+        The default is <link to="VMExecutionBackend_VirtualBox"/>.  Selecting
+        <link to="VMExecutionBackend_QEMU"/> is only permitted on hosts where the
+        QEMU backend is available (currently darwin.arm64 builds with
+        @c VBOX_WITH_QEMU_X86_ON_ARM enabled) and only for x86 platform
+        architectures.  Use
+        <link to="ISystemProperties::supportedExecutionBackends"/> to query the
+        backends available on this host.
+
+        <result name="VBOX_E_PLATFORM_ARCH_NOT_SUPPORTED">
+          The QEMU backend is not available for the current platform
+          architecture or host.
+        </result>
+        <result name="E_INVALIDARG">
+          Invalid backend value.
+        </result>
+      </desc>
+    </attribute>
+
+    <attribute name="qemuMachineType" type="wstring">
+      <desc>
+        QEMU machine type override for the QEMU execution backend (e.g. "q35"
+        or "pc").  An empty string (the default) derives the machine type from
+        <link to="IPlatform::chipsetType"/> (ICH9 -&gt; q35, PIIX3 -&gt; pc).
+        Only meaningful when <link to="IPlatform::executionBackend"/> is
+        <link to="VMExecutionBackend_QEMU"/>.  Experimental.
+      </desc>
+    </attribute>
+
+    <attribute name="qemuCpuModel" type="wstring">
+      <desc>
+        QEMU CPU model override for the QEMU execution backend.  An empty
+        string (the default) uses "max".  Only meaningful when
+        <link to="IPlatform::executionBackend"/> is
+        <link to="VMExecutionBackend_QEMU"/>.  Experimental.
+      </desc>
+    </attribute>
+
+    <attribute name="qemuDisplay" type="wstring">
+      <desc>
+        QEMU display mode override for the QEMU execution backend: "VNC"
+        (the default, a private Unix-socket VNC server) or "None".  An empty
+        string selects the default.  Only meaningful when
+        <link to="IPlatform::executionBackend"/> is
+        <link to="VMExecutionBackend_QEMU"/>.  Experimental.
+      </desc>
+    </attribute>
 
   </interface>
 
@@ -8065,6 +8115,34 @@
     </const>
     <const name="Recompiler"     value="5">
       <desc>CPU emulation using the recompiler.</desc>
+    </const>
+  </enum>
+
+  <enum
+    name="VMExecutionBackend"
+    uuid="57357412-4ca2-4fed-88f1-730199295972"
+    >
+    <desc>
+      The execution backend used to run a virtual machine.
+
+      This selects which implementation executes the guest, as opposed to
+      <link to="VMExecutionEngine"/> which selects how guest code is executed
+      within the VirtualBox VMM.  See <link to="IPlatform::executionBackend"/>.
+    </desc>
+    <const name="VirtualBox" value="0">
+      <desc>
+        The native VirtualBox VMM (VBoxVMM / VBoxVMMArm).  This is the default
+        and the only backend available on most hosts.
+      </desc>
+    </const>
+    <const name="QEMU" value="1">
+      <desc>
+        An external QEMU system-emulation process controlled over QMP.
+        Experimental; currently only used to run x86 guests on Apple-silicon
+        (darwin.arm64) hosts via TCG.  Requires the
+        @c VBOX_WITH_QEMU_X86_ON_ARM build option and a suitable
+        @c qemu-system-x86_64 binary.
+      </desc>
     </const>
   </enum>
 
@@ -11686,6 +11764,14 @@
       </desc>
     </attribute>
 
+    <attribute name="executionBackend" type="VMExecutionBackend" readonly="yes">
+      <desc>
+        The execution backend actually in use for this running (or powered up)
+        VM session.  See <link to="VMExecutionBackend"/> and
+        <link to="IPlatform::executionBackend"/>.
+      </desc>
+    </attribute>
+
     <attribute name="state" type="MachineState" readonly="yes">
       <desc>
         Current execution state of the machine.
@@ -14288,6 +14374,17 @@
       <desc>
         Returns an array of officially supported values for enum <link to="PlatformArchitecture"/>,
         in the sense of what is e.g. worth offering in the VirtualBox GUI.
+      </desc>
+    </attribute>
+
+    <attribute name="supportedExecutionBackends" type="VMExecutionBackend" safearray="yes" readonly="yes">
+      <desc>
+        Returns an array of officially supported values for enum
+        <link to="VMExecutionBackend"/>, in the sense of what is worth offering
+        in the VirtualBox GUI.  Always includes
+        <link to="VMExecutionBackend_VirtualBox"/>; additionally includes
+        <link to="VMExecutionBackend_QEMU"/> when the experimental QEMU
+        x86-on-ARM backend is available on this host.
       </desc>
     </attribute>
 

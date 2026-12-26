@@ -4168,7 +4168,8 @@ Platform::Platform() :
     architectureType(PlatformArchitecture_x86), /* We default to x86 here, as this is what we ever had so far. */
     chipsetType(ChipsetType_PIIX3),
     iommuType(IommuType_None),
-    fRTCUseUTC(false)
+    fRTCUseUTC(false),
+    enmExecutionBackend(VMExecutionBackend_VirtualBox)
 {
 }
 
@@ -4180,10 +4181,14 @@ Platform::Platform() :
 bool Platform::operator==(const Platform& h) const
 {
     bool fRc = (this == &h)
-            || (   architectureType == h.architectureType
-                && chipsetType      == h.chipsetType
-                && iommuType        == h.iommuType
-                && fRTCUseUTC       == h.fRTCUseUTC);
+            || (   architectureType     == h.architectureType
+                && chipsetType          == h.chipsetType
+                && iommuType            == h.iommuType
+                && fRTCUseUTC           == h.fRTCUseUTC
+                && enmExecutionBackend  == h.enmExecutionBackend
+                && strQemuMachineType   == h.strQemuMachineType
+                && strQemuCpuModel      == h.strQemuCpuModel
+                && strQemuDisplay       == h.strQemuDisplay);
     if (fRc)
     {
         switch (architectureType)
@@ -5593,6 +5598,32 @@ void MachineConfigFile::readPlatform(const xml::ElementNode &elmPlatformOrHardwa
             Utf8Str strLocalOrUTC;
             plat.fRTCUseUTC =    pelmChild->getAttributeValue("localOrUTC", strLocalOrUTC)
                               && strLocalOrUTC == "UTC";
+        }
+        else if (   m->sv >= SettingsVersion_v1_22
+                 && pelmChild->nameEquals("ExecutionBackend"))
+        {
+            /* Settings v1.22 introduced the execution backend selector. */
+            Utf8Str strBackend;
+            if (pelmChild->getAttributeValue("type", strBackend))
+            {
+                if (strBackend == "VirtualBox")
+                    plat.enmExecutionBackend = VMExecutionBackend_VirtualBox;
+                else if (strBackend == "QEMU")
+                    plat.enmExecutionBackend = VMExecutionBackend_QEMU;
+                else
+                    throw ConfigFileError(this,
+                                          pelmChild,
+                                          N_("Invalid value '%s' in ExecutionBackend/@type"),
+                                          strBackend.c_str());
+            }
+        }
+        else if (   m->sv >= SettingsVersion_v1_22
+                 && pelmChild->nameEquals("QEMU"))
+        {
+            /* Settings v1.22 introduced optional QEMU backend tuning knobs. */
+            pelmChild->getAttributeValue("machine",  plat.strQemuMachineType);
+            pelmChild->getAttributeValue("cpuModel", plat.strQemuCpuModel);
+            pelmChild->getAttributeValue("display",  plat.strQemuDisplay);
         }
     }
 
@@ -7648,6 +7679,37 @@ void MachineConfigFile::buildPlatformXML(xml::ElementNode &elmParent,
 
         xml::ElementNode *pelmIommu = pelmPlatformOrHardware->createChild("Iommu");
         pelmIommu->setAttribute("type", pcszIommuType);
+    }
+
+    if (m->sv >= SettingsVersion_v1_22)
+    {
+        /* Execution backend selector; only written when non-default so that
+         * ordinary VirtualBox-VMM machines keep their old settings layout. */
+        if (plat.enmExecutionBackend != VMExecutionBackend_VirtualBox)
+        {
+            const char *pcszBackend;
+            switch (plat.enmExecutionBackend)
+            {
+                case VMExecutionBackend_QEMU:       pcszBackend = "QEMU";       break;
+                default:        Assert(false);      pcszBackend = "VirtualBox"; break;
+            }
+            xml::ElementNode *pelmBackend = pelmPlatformOrHardware->createChild("ExecutionBackend");
+            pelmBackend->setAttribute("type", pcszBackend);
+        }
+
+        /* Optional QEMU tuning knobs; only non-default values are stored. */
+        if (   plat.strQemuMachineType.isNotEmpty()
+            || plat.strQemuCpuModel.isNotEmpty()
+            || plat.strQemuDisplay.isNotEmpty())
+        {
+            xml::ElementNode *pelmQemu = pelmPlatformOrHardware->createChild("QEMU");
+            if (plat.strQemuMachineType.isNotEmpty())
+                pelmQemu->setAttribute("machine", plat.strQemuMachineType);
+            if (plat.strQemuCpuModel.isNotEmpty())
+                pelmQemu->setAttribute("cpuModel", plat.strQemuCpuModel);
+            if (plat.strQemuDisplay.isNotEmpty())
+                pelmQemu->setAttribute("display", plat.strQemuDisplay);
+        }
     }
 
     xml::ElementNode *pelmCPU = pelmPlatformOrHardware->createChild("CPU");
@@ -9738,9 +9800,14 @@ void MachineConfigFile::bumpSettingsVersionIfNeeded()
 {
     if (m->sv < SettingsVersion_v1_22)
     {
-        // VirtualBox 7.3 (settings v1.22) moves clipboard mode to Hardware/Clipboard/@mode.
+        // VirtualBox 7.3 (settings v1.22) moves clipboard mode to Hardware/Clipboard/@mode
+        // and adds the execution backend selector plus optional QEMU tuning knobs.
         if (   hardwareMachine.clipboardSettings.mode != ClipboardMode_Disabled
-            || hardwareMachine.clipboardSettings.fFileTransfersEnabled)
+            || hardwareMachine.clipboardSettings.fFileTransfersEnabled
+            || hardwareMachine.platformSettings.enmExecutionBackend != VMExecutionBackend_VirtualBox
+            || hardwareMachine.platformSettings.strQemuMachineType.isNotEmpty()
+            || hardwareMachine.platformSettings.strQemuCpuModel.isNotEmpty()
+            || hardwareMachine.platformSettings.strQemuDisplay.isNotEmpty())
         {
             m->sv = SettingsVersion_v1_22;
             return;

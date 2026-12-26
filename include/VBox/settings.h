@@ -1337,6 +1337,18 @@ struct Platform
     IommuType_T             iommuType;
     /** Note: Lived in Hardware for settings < version 1.20. */
     bool                    fRTCUseUTC;
+    /** Execution backend (VirtualBox VMM vs. external QEMU).
+     *  Requires settings version 1.22 (VirtualBox 7.3).  Default is
+     *  VMExecutionBackend_VirtualBox; only written when non-default. */
+    VMExecutionBackend_T    enmExecutionBackend;
+    /** QEMU machine type override (empty = derive from chipset).
+     *  Requires settings version 1.22.  Only meaningful when
+     *  enmExecutionBackend is VMExecutionBackend_QEMU. */
+    com::Utf8Str            strQemuMachineType;
+    /** QEMU CPU model override (empty = "max").  Requires settings version 1.22. */
+    com::Utf8Str            strQemuCpuModel;
+    /** QEMU display mode override (empty = "VNC").  Requires settings version 1.22. */
+    com::Utf8Str            strQemuDisplay;
     /** Note: Is a class, so we can't use a union here. */
     PlatformX86             x86;
 #ifdef VBOX_WITH_VIRT_ARMV8

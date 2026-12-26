@@ -57,6 +57,8 @@ struct QemuLaunchConfig
     com::Utf8Str                strStderrLog;   /**< Captured stderr log path. */
     com::Utf8Str                strMachineType; /**< QEMU machine type (q35/pc). */
     com::Utf8Str                strCpuModel;    /**< QEMU CPU model. */
+    com::Utf8Str                strOvmfCode;    /**< OVMF firmware code image (EFI only). */
+    com::Utf8Str                strOvmfVars;    /**< Per-VM OVMF variable store (EFI only). */
     std::vector<com::Utf8Str>   aArgs;          /**< Argument vector (excluding argv[0]). */
 };
 

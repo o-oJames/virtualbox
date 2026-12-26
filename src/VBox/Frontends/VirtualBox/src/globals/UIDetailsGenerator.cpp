@@ -332,6 +332,16 @@ UITextTable UIDetailsGenerator::generateMachineInformationSystem(CMachine &comMa
                                      gpConverter->toString(enmChipsetType));
     }
 
+    /* Execution backend badge: flag VMs running through the experimental QEMU
+     * x86-on-ARM backend so the user is aware of the emulation path. */
+    {
+        CPlatform comPlatform = comMachine.GetPlatform();
+        if (comPlatform.isNotNull() && comPlatform.GetExecutionBackend() == KVMExecutionBackend_QEMU)
+            table << UITextTableLine(QApplication::translate("UIDetails", "Execution Backend", "details (system)"),
+                                     QApplication::translate("UIDetails", "QEMU x86 emulation (experimental)",
+                                                             "details (system)"));
+    }
+
     /* TPM type: */
     if (fOptions & UIExtraDataMetaDefs::DetailsElementOptionTypeSystem_TpmType)
     {

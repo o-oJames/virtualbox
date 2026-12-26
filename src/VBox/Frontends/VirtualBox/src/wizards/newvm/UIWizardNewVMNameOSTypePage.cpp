@@ -28,7 +28,10 @@
 /* Qt includes: */
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDir>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QStyle>
 #include <QRegularExpression>
 #include <QVBoxLayout>
@@ -46,6 +49,7 @@
 
 /* COM includes: */
 #include "CHost.h"
+#include "CSystemProperties.h"
 #include "CUnattended.h"
 #include <VBox/com/VirtualBox.h> /* Need GUEST_OS_ID_STR_X86 and friends. */
 
@@ -482,6 +486,17 @@ void UIWizardNewVMNameOSTypeCommon::setUnattendedCheckBoxEnable(QCheckBox *pUnat
     }
 }
 
+/** Returns whether the experimental QEMU execution backend is offered on this
+ *  host (i.e. an Apple-silicon build with the QEMU x86-on-ARM backend). */
+static bool i_isQemuBackendAvailable()
+{
+    CSystemProperties comSystemProperties = gpGlobalSession->virtualBox().GetSystemProperties();
+    if (comSystemProperties.isNull())
+        return false;
+    QVector<KVMExecutionBackend> aBackends = comSystemProperties.GetSupportedExecutionBackends();
+    return aBackends.contains(KVMExecutionBackend_QEMU);
+}
+
 UIWizardNewVMNameOSTypePage::UIWizardNewVMNameOSTypePage(const QString strHelpKeyword /* = QString() */)
     : UINativeWizardPage(strHelpKeyword)
     , m_pNameAndSystemLayout(0)
@@ -489,6 +504,9 @@ UIWizardNewVMNameOSTypePage::UIWizardNewVMNameOSTypePage(const QString strHelpKe
     , m_pUnattendedCheckBox(0)
     , m_pNameOSTypeLabel(0)
     , m_pInfoLabel(0)
+    , m_pBackendLabel(0)
+    , m_pBackendComboBox(0)
+    , m_pQemuWarningLabel(0)
 {
     prepare();
 }
@@ -512,6 +530,23 @@ void UIWizardNewVMNameOSTypePage::prepare()
         /* Prepare Name and OS Type editor: */
         pPageLayout->addWidget(createNameOSTypeWidgets());
 
+        /* Execution backend selector; only shown on hosts offering QEMU. */
+        QHBoxLayout *pBackendLayout = new QHBoxLayout;
+        if (pBackendLayout)
+        {
+            m_pBackendLabel = new QLabel(this);
+            if (m_pBackendLabel)
+                pBackendLayout->addWidget(m_pBackendLabel);
+            m_pBackendComboBox = new QComboBox(this);
+            if (m_pBackendComboBox)
+                pBackendLayout->addWidget(m_pBackendComboBox);
+            pBackendLayout->addStretch();
+            pPageLayout->addLayout(pBackendLayout);
+        }
+        m_pQemuWarningLabel = new QIRichTextLabel(this);
+        if (m_pQemuWarningLabel)
+            pPageLayout->addWidget(m_pQemuWarningLabel);
+
         pPageLayout->addStretch();
     }
 
@@ -531,6 +566,16 @@ void UIWizardNewVMNameOSTypePage::createConnections()
     }
     if (m_pUnattendedCheckBox)
         connect(m_pUnattendedCheckBox, &QCheckBox::toggled, this, &UIWizardNewVMNameOSTypePage::sltUnattendedInstallEnableChanged);
+    if (m_pBackendComboBox)
+        connect(m_pBackendComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                this, &UIWizardNewVMNameOSTypePage::sltBackendChanged);
+}
+
+void UIWizardNewVMNameOSTypePage::sltBackendChanged(int iIndex)
+{
+    UIWizardNewVM *pWizard = wizardWindow<UIWizardNewVM>();
+    if (pWizard)
+        pWizard->setQemuBackend(iIndex == 1);
 }
 
 bool UIWizardNewVMNameOSTypePage::isComplete() const
@@ -592,6 +637,35 @@ void UIWizardNewVMNameOSTypePage::sltRetranslateUI()
 
     if (m_pNameAndSystemLayout && m_pNameAndSystemEditor)
         m_pNameAndSystemLayout->setColumnMinimumWidth(0, m_pNameAndSystemEditor->firstColumnWidth());
+
+    /* Execution backend selector + experimental warning: only relevant on
+     * hosts that offer the QEMU x86-on-ARM backend (Apple silicon). */
+    const bool fQemuAvailable = i_isQemuBackendAvailable();
+    if (m_pBackendLabel)
+    {
+        m_pBackendLabel->setVisible(fQemuAvailable);
+        m_pBackendLabel->setText(UIWizardNewVM::tr("Execution backend:"));
+    }
+    if (m_pBackendComboBox)
+    {
+        m_pBackendComboBox->setVisible(fQemuAvailable);
+        if (fQemuAvailable)
+        {
+            m_pBackendComboBox->blockSignals(true);
+            m_pBackendComboBox->clear();
+            m_pBackendComboBox->addItem(UIWizardNewVM::tr("VirtualBox (native)"));
+            m_pBackendComboBox->addItem(UIWizardNewVM::tr("QEMU x86 emulation (experimental)"));
+            m_pBackendComboBox->blockSignals(false);
+        }
+    }
+    if (m_pQemuWarningLabel)
+    {
+        m_pQemuWarningLabel->setVisible(fQemuAvailable);
+        if (fQemuAvailable)
+            m_pQemuWarningLabel->setText(UIWizardNewVM::tr("<b>Experimental:</b> On this Apple-silicon host x86 guests "
+                "run through QEMU emulation (TCG). Expect slow performance and limited features: no Guest Additions, "
+                "USB passthrough, snapshots or saved state."));
+    }
 
     updateInfoLabel();
 }
@@ -660,6 +734,14 @@ void UIWizardNewVMNameOSTypePage::initializePage()
     /* Initialize some of the wizard's parameters: */
     pWizard->setGuestOSFamilyId(m_pNameAndSystemEditor->familyId());
     pWizard->setGuestOSTypeId(m_pNameAndSystemEditor->typeId());
+
+    /* Default to the QEMU backend on hosts where it is the only way to run an
+     * x86 guest (Apple silicon); the native VMM elsewhere. */
+    if (m_pBackendComboBox && !m_pBackendComboBox->isHidden())
+    {
+        m_pBackendComboBox->setCurrentIndex(1);
+        pWizard->setQemuBackend(true);
+    }
 }
 
 bool UIWizardNewVMNameOSTypePage::validatePage()

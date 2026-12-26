@@ -231,6 +231,10 @@ enum
     MODIFYVM_RECORDING_OPTIONS,
 #endif
     MODIFYVM_CHIPSET,
+    MODIFYVM_EXECUTION_BACKEND,
+    MODIFYVM_QEMU_MACHINE,
+    MODIFYVM_QEMU_CPU_MODEL,
+    MODIFYVM_QEMU_DISPLAY,
 #if defined(VBOX_WITH_IOMMU_AMD) || defined(VBOX_WITH_IOMMU_INTEL)
     MODIFYVM_IOMMU,
 #endif
@@ -450,6 +454,10 @@ static const RTGETOPTDEF g_aModifyVMOptions[] =
     OPT1("--iocache",                                                   MODIFYVM_IOCACHE,                   RTGETOPT_REQ_BOOL_ONOFF),
     OPT2("--iocache-size",                  "--iocachesize",            MODIFYVM_IOCACHESIZE,               RTGETOPT_REQ_UINT32),
     OPT1("--chipset",                                                   MODIFYVM_CHIPSET,                   RTGETOPT_REQ_STRING),
+    OPT1("--execution-backend",                                         MODIFYVM_EXECUTION_BACKEND,         RTGETOPT_REQ_STRING),
+    OPT1("--qemu-machine",                                              MODIFYVM_QEMU_MACHINE,              RTGETOPT_REQ_STRING),
+    OPT1("--qemu-cpu-model",                                            MODIFYVM_QEMU_CPU_MODEL,            RTGETOPT_REQ_STRING),
+    OPT1("--qemu-display",                                              MODIFYVM_QEMU_DISPLAY,              RTGETOPT_REQ_STRING),
 #if defined(VBOX_WITH_IOMMU_AMD) || defined(VBOX_WITH_IOMMU_INTEL)
     OPT1("--iommu",                                                     MODIFYVM_IOMMU,                     RTGETOPT_REQ_STRING),
 #endif
@@ -3409,6 +3417,33 @@ RTEXITCODE handleModifyVM(HandlerArg *a)
                 }
                 break;
             }
+
+            case MODIFYVM_EXECUTION_BACKEND:
+            {
+                if (!RTStrICmp(ValueUnion.psz, "qemu"))
+                    CHECK_ERROR(platform, COMSETTER(ExecutionBackend)(VMExecutionBackend_QEMU));
+                else if (!RTStrICmp(ValueUnion.psz, "virtualbox"))
+                    CHECK_ERROR(platform, COMSETTER(ExecutionBackend)(VMExecutionBackend_VirtualBox));
+                else
+                {
+                    errorArgument(ModifyVM::tr("Invalid --execution-backend argument '%s' (valid: qemu,virtualbox)"),
+                                  ValueUnion.psz);
+                    hrc = E_FAIL;
+                }
+                break;
+            }
+
+            case MODIFYVM_QEMU_MACHINE:
+                CHECK_ERROR(platform, COMSETTER(QemuMachineType)(Bstr(ValueUnion.psz).raw()));
+                break;
+
+            case MODIFYVM_QEMU_CPU_MODEL:
+                CHECK_ERROR(platform, COMSETTER(QemuCpuModel)(Bstr(ValueUnion.psz).raw()));
+                break;
+
+            case MODIFYVM_QEMU_DISPLAY:
+                CHECK_ERROR(platform, COMSETTER(QemuDisplay)(Bstr(ValueUnion.psz).raw()));
+                break;
 #if defined(VBOX_WITH_IOMMU_AMD) || defined(VBOX_WITH_IOMMU_INTEL)
             case MODIFYVM_IOMMU:
             {

@@ -3129,7 +3129,7 @@ HRESULT Machine::launchVMProcess(const ComPtr<ISession> &aSession,
                         break;
                 }
 #  ifdef VBOX_WITH_QEMU_X86_ON_ARM
-                if (Global::i_isQemuBackendEnabled(mParent, this))
+                if (Global::i_isQemuBackendSelected(mParent, this))
                     break;
 #  endif
                 return setError(VBOX_E_PLATFORM_ARCH_NOT_SUPPORTED,

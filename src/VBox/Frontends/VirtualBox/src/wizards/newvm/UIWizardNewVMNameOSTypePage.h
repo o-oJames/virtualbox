@@ -39,7 +39,9 @@
 
 /* Forward declarations: */
 class QCheckBox;
+class QComboBox;
 class QGridLayout;
+class QLabel;
 class QIRichTextLabel;
 class UINameAndSystemEditor;
 class UIWizardNewVM;
@@ -87,6 +89,8 @@ private slots:
     void sltGuestOSFamilyChanged(const QString &strGuestOSFamilyId);
     void sltUnattendedInstallEnableChanged(bool fSkip);
     void sltSelectedEditionChanged(ulong uEditionIndex);
+    /** Experimental QEMU backend selection. */
+    void sltBackendChanged(int iIndex);
     /** Translation stuff. */
     virtual void sltRetranslateUI() RT_OVERRIDE RT_FINAL;
 
@@ -110,6 +114,11 @@ private:
         QCheckBox             *m_pUnattendedCheckBox;
         QIRichTextLabel       *m_pNameOSTypeLabel;
         QIRichTextLabel       *m_pInfoLabel;
+        /** Execution backend selector (shown only when QEMU is available). */
+        QLabel                *m_pBackendLabel;
+        QComboBox             *m_pBackendComboBox;
+        /** Experimental QEMU backend warning. */
+        QIRichTextLabel       *m_pQemuWarningLabel;
     /** @} */
     QSet<QString> m_userModifiedParameters;
 };

@@ -1033,4 +1033,33 @@ Global::stringifyReason(Reason_T aReason)
     }
     return false;
 }
+
+/*static*/ bool Global::i_isQemuBackendAvailable()
+{
+    /* VBOX_WITH_QEMU_X86_ON_ARM is only defined for darwin.arm64 builds; the
+     * explicit host check is defensive. */
+# if defined(RT_OS_DARWIN) && defined(RT_ARCH_ARM64)
+    return true;
+# else
+    return false;
+# endif
+}
+
+/*static*/ bool Global::i_isQemuBackendSelected(IVirtualBox *pVirtualBox, IMachine *pMachine)
+{
+    if (pMachine)
+    {
+        ComPtr<IPlatform> pPlatform;
+        HRESULT hrc = pMachine->COMGETTER(Platform)(pPlatform.asOutParam());
+        if (SUCCEEDED(hrc) && !pPlatform.isNull())
+        {
+            VMExecutionBackend_T enmBackend = VMExecutionBackend_VirtualBox;
+            hrc = pPlatform->COMGETTER(ExecutionBackend)(&enmBackend);
+            if (SUCCEEDED(hrc) && enmBackend == VMExecutionBackend_QEMU)
+                return true;
+        }
+    }
+    /* Legacy prototype fallback for Phase-1 machines (ExtraData switch). */
+    return i_isQemuBackendEnabled(pVirtualBox, pMachine);
+}
 #endif /* VBOX_WITH_QEMU_X86_ON_ARM */

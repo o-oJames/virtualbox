@@ -666,7 +666,7 @@ HRESULT Console::initWithMachine(IMachine *aMachine, IInternalMachineControl *aC
                     if (FAILED(hrc) || !bstrEnableX86OnArm.equals("1"))
                     {
 # ifdef VBOX_WITH_QEMU_X86_ON_ARM
-                        if (Global::i_isQemuBackendEnabled(pVirtualBox, mMachine))
+                        if (Global::i_isQemuBackendSelected(pVirtualBox, mMachine))
                         {
                             unconst(m_fQemuBackend) = true;
                             hrc = S_OK;
@@ -2258,6 +2258,17 @@ HRESULT Console::getState(MachineState_T *aState)
     return S_OK;
 }
 
+HRESULT Console::getExecutionBackend(VMExecutionBackend_T *aExecutionBackend)
+{
+    /* m_fQemuBackend is selected once at init and constant afterwards. */
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    *aExecutionBackend = m_fQemuBackend ? VMExecutionBackend_QEMU : VMExecutionBackend_VirtualBox;
+#else
+    *aExecutionBackend = VMExecutionBackend_VirtualBox;
+#endif
+    return S_OK;
+}
+
 HRESULT Console::getGuest(ComPtr<IGuest> &aGuest)
 {
     /* mGuest is constant during life time, no need to lock */
@@ -3235,6 +3246,10 @@ HRESULT Console::getDeviceActivity(const std::vector<DeviceType_T> &aType, std::
 
 HRESULT Console::attachUSBDevice(const com::Guid &aId, const com::Utf8Str &aCaptureFilename)
 {
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (m_fQemuBackend)
+        return setError(E_NOTIMPL, tr("USB device passthrough is not supported by the QEMU backend"));
+#endif
 #ifdef VBOX_WITH_USB
     AutoWriteLock alock(this COMMA_LOCKVAL_SRC_POS);
 
@@ -3273,6 +3288,10 @@ HRESULT Console::attachUSBDevice(const com::Guid &aId, const com::Utf8Str &aCapt
 HRESULT Console::detachUSBDevice(const com::Guid &aId, ComPtr<IUSBDevice> &aDevice)
 {
     RT_NOREF(aDevice);
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (m_fQemuBackend)
+        return setError(E_NOTIMPL, tr("USB device passthrough is not supported by the QEMU backend"));
+#endif
 #ifdef VBOX_WITH_USB
     AutoWriteLock alock(this COMMA_LOCKVAL_SRC_POS);
 

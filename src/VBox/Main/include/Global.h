@@ -331,6 +331,7 @@ public:
 # define QEMU_EXTRADATA_MACHINE      "VBoxInternal2/QEMU/Machine"
 # define QEMU_EXTRADATA_CPU_MODEL    "VBoxInternal2/QEMU/CpuModel"
 # define QEMU_EXTRADATA_DISPLAY      "VBoxInternal2/QEMU/Display"
+# define QEMU_EXTRADATA_OVMF_CODE    "VBoxInternal2/QEMU/OvmfCode"
 
     /**
      * Checks whether the QEMU execution backend is enabled via ExtraData
@@ -345,6 +346,19 @@ public:
      * @returns true if a non-empty value was found.
      */
     static bool i_getQemuExtra(IMachine *pMachine, const char *pszKey, com::Utf8Str *pstrValue);
+
+    /**
+     * Checks whether the QEMU execution backend is available on this host
+     * (built with VBOX_WITH_QEMU_X86_ON_ARM on darwin.arm64).
+     */
+    static bool i_isQemuBackendAvailable();
+
+    /**
+     * Checks whether the given machine selects the QEMU execution backend.
+     * Prefers the formal IPlatform::executionBackend attribute; falls back to
+     * the legacy prototype ExtraData switch for Phase-1 machines.
+     */
+    static bool i_isQemuBackendSelected(IVirtualBox *pVirtualBox, IMachine *pMachine);
     /** @} */
 #endif /* VBOX_WITH_QEMU_X86_ON_ARM */
 };

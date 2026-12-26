@@ -76,6 +76,7 @@ UIWizardNewVM::UIWizardNewVM(QWidget *pParent,
     , m_fInstallGuestAdditions(false)
     , m_fSkipUnattendedInstall(false)
     , m_fEFIEnabled(false)
+    , m_fQemuBackend(false)
     , m_iCPUCount(1)
     , m_iMemorySize(0)
     , m_iUnattendedInstallPageIndex(-1)
@@ -183,6 +184,14 @@ bool UIWizardNewVM::createVM()
 
     /* Set recommended firmware type: */
     comFirmwareSettings.SetFirmwareType(m_fEFIEnabled ? KFirmwareType_EFI : KFirmwareType_BIOS);
+
+    /* Select the execution backend.  On Apple-silicon hosts an x86 guest can
+     * only run via the experimental QEMU backend; the wizard defaults to it
+     * there (see UIWizardNewVMNameOSTypePage).  Elsewhere the native VMM is
+     * used.  IMachine::applyDefaults already picks QEMU on such hosts, but we
+     * set it explicitly so the user's wizard choice is honored. */
+    CPlatform comPlatform = m_machine.GetPlatform();
+    comPlatform.SetExecutionBackend(m_fQemuBackend ? KVMExecutionBackend_QEMU : KVMExecutionBackend_VirtualBox);
 
     /* Register the VM prior to attaching hard disks: */
     vbox.RegisterMachine(m_machine);
@@ -611,6 +620,16 @@ bool UIWizardNewVM::EFIEnabled() const
 void UIWizardNewVM::setEFIEnabled(bool fEnabled)
 {
     m_fEFIEnabled = fEnabled;
+}
+
+bool UIWizardNewVM::qemuBackend() const
+{
+    return m_fQemuBackend;
+}
+
+void UIWizardNewVM::setQemuBackend(bool fEnabled)
+{
+    m_fQemuBackend = fEnabled;
 }
 
 QString UIWizardNewVM::ISOFilePath() const

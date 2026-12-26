@@ -138,6 +138,114 @@ static const char *i_mapAdapterType(NetworkAdapterType_T enmType)
     }
 }
 
+/**
+ * Locates the OVMF (EDK2) x86_64 firmware code image for EFI boot.
+ *
+ * Order: ExtraData override, build default, auto-discovery next to the QEMU
+ * binary (share/qemu), then the Homebrew default location.
+ *
+ * @returns IPRT status code; on failure *pErrMsg describes the problem.
+ */
+static int i_findOvmfCode(IMachine *pMachine, const com::Utf8Str &strBinary,
+                          com::Utf8Str *pstrCode, com::Utf8Str *pErrMsg)
+{
+    pstrCode->setNull();
+
+    /* 1. ExtraData override. */
+    com::Utf8Str strCode;
+    if (Global::i_getQemuExtra(pMachine, QEMU_EXTRADATA_OVMF_CODE, &strCode) && strCode.isNotEmpty())
+    {
+        if (RTFileExists(strCode.c_str()))
+        {
+            *pstrCode = strCode;
+            return VINF_SUCCESS;
+        }
+        return i_reject(pErrMsg, "OVMF code image '%s' (VBoxInternal2/QEMU/OvmfCode) does not exist",
+                        strCode.c_str());
+    }
+
+    /* 2. Build default. */
+#ifdef VBOX_PATH_QEMU_OVMF_CODE
+    if (VBOX_PATH_QEMU_OVMF_CODE[0] != '\0')
+    {
+        if (RTFileExists(VBOX_PATH_QEMU_OVMF_CODE))
+        {
+            *pstrCode = VBOX_PATH_QEMU_OVMF_CODE;
+            return VINF_SUCCESS;
+        }
+    }
+#endif
+
+    /* 3. Auto-discovery relative to the QEMU binary: <bindir>/../share/qemu. */
+    if (strBinary.find('/') != com::Utf8Str::npos)
+    {
+        char szDir[RTPATH_MAX];
+        int vrc = RTStrCopy(szDir, sizeof(szDir), strBinary.c_str());
+        if (RT_SUCCESS(vrc))
+        {
+            RTPathStripFilename(szDir);
+            const char *apszCandidates[] =
+            {
+                "../share/qemu/edk2-x86_64-code.fd",
+                "edk2-x86_64-code.fd",
+            };
+            for (size_t i = 0; i < RT_ELEMENTS(apszCandidates); i++)
+            {
+                char szCandidate[RTPATH_MAX];
+                vrc = RTPathJoin(szCandidate, sizeof(szCandidate), szDir, apszCandidates[i]);
+                if (RT_SUCCESS(vrc) && RTFileExists(szCandidate))
+                {
+                    *pstrCode = szCandidate;
+                    return VINF_SUCCESS;
+                }
+            }
+        }
+    }
+
+    /* 4. Homebrew default. */
+    if (RTFileExists("/opt/homebrew/share/qemu/edk2-x86_64-code.fd"))
+    {
+        *pstrCode = "/opt/homebrew/share/qemu/edk2-x86_64-code.fd";
+        return VINF_SUCCESS;
+    }
+
+    return i_reject(pErrMsg, "Cannot locate the OVMF firmware (edk2-x86_64-code.fd) required for EFI boot; "
+                             "set VBoxInternal2/QEMU/OvmfCode or use BIOS firmware");
+}
+
+/**
+ * Creates a per-VM OVMF variable store if it does not already exist.  An
+ * existing store is reused so EFI boot entries / variables persist across
+ * power cycles.  A fresh store is zero-filled; OVMF initializes defaults on
+ * first boot.
+ *
+ * @returns IPRT status code; on failure *pErrMsg describes the problem.
+ */
+static int i_createOvmfVars(const com::Utf8Str &strCode, const com::Utf8Str &strVars, com::Utf8Str *pErrMsg)
+{
+    if (RTFileExists(strVars.c_str()))
+        return VINF_SUCCESS;    /* reuse existing variable store */
+
+    /* The EDK2 "4MB" OVMF split puts the remainder of the 4MB flash region in
+     * the variable store.  Derive the size from the code image; fall back to
+     * the standard 540672 (0x84000) bytes. */
+    uint64_t cbVars = 0x84000;
+    RTFSOBJINFO ObjInfo;
+    int vrc = RTPathQueryInfo(strCode.c_str(), &ObjInfo, RTFSOBJATTRADD_NOTHING);
+    if (RT_SUCCESS(vrc) && ObjInfo.cbObject > 0 && (uint64_t)ObjInfo.cbObject < 0x400000)
+        cbVars = 0x400000 - (uint64_t)ObjInfo.cbObject;
+
+    RTFILE hFile = NIL_RTFILE;
+    vrc = RTFileOpen(&hFile, strVars.c_str(), RTFILE_O_OPEN_CREATE | RTFILE_O_WRITE | RTFILE_O_DENY_NONE);
+    if (RT_FAILURE(vrc))
+        return i_reject(pErrMsg, "Failed to create OVMF variable store '%s' (%Rrc)", strVars.c_str(), vrc);
+    vrc = RTFileSetSize(hFile, cbVars);
+    RTFileClose(hFile);
+    if (RT_FAILURE(vrc))
+        return i_reject(pErrMsg, "Failed to size OVMF variable store '%s' (%Rrc)", strVars.c_str(), vrc);
+    return VINF_SUCCESS;
+}
+
 /*static*/ int QemuSettings::i_buildLaunchConfig(IMachine *pMachine, QemuLaunchConfig *pCfg, com::Utf8Str *pErrMsg)
 {
     AssertPtrReturn(pMachine, VERR_INVALID_POINTER);
@@ -168,8 +276,13 @@ static const char *i_mapAdapterType(NetworkAdapterType_T enmType)
     hrc = pFirmwareSettings->COMGETTER(FirmwareType)(&enmFirmware);
     if (FAILED(hrc))
         return VERR_GENERAL_FAILURE;
-    if (enmFirmware != FirmwareType_BIOS)
-        return i_reject(pErrMsg, "EFI firmware is not supported by the QEMU backend yet (BIOS only)");
+    if (   enmFirmware != FirmwareType_BIOS
+        && enmFirmware != FirmwareType_EFI
+        && enmFirmware != FirmwareType_EFI64
+        && enmFirmware != FirmwareType_EFIDUAL)
+        return i_reject(pErrMsg, "Firmware type %d is not supported by the QEMU backend (BIOS or 64-bit EFI only)",
+                        (int)enmFirmware);
+    bool const fEfi = enmFirmware != FirmwareType_BIOS;
 
     /*
      * QEMU binary selection: ExtraData override, build default, PATH.
@@ -216,6 +329,23 @@ static const char *i_mapAdapterType(NetworkAdapterType_T enmType)
         return i_reject(pErrMsg, "Runtime directory path '%s' is too long for Unix sockets", strRuntimeDir.c_str());
 
     /*
+     * EFI firmware: locate the OVMF code image and prepare a per-VM variable
+     * store in the runtime directory.  BIOS uses the QEMU default (SeaBIOS).
+     */
+    if (fEfi)
+    {
+        com::Utf8Str strOvmfCode;
+        int vrcOvmf = i_findOvmfCode(pMachine, strBinary, &strOvmfCode, pErrMsg);
+        if (RT_FAILURE(vrcOvmf))
+            return vrcOvmf;
+        pCfg->strOvmfCode = strOvmfCode;
+        pCfg->strOvmfVars = com::Utf8StrFmt("%s/ovmf-vars.fd", strRuntimeDir.c_str());
+        vrcOvmf = i_createOvmfVars(pCfg->strOvmfCode, pCfg->strOvmfVars, pErrMsg);
+        if (RT_FAILURE(vrcOvmf))
+            return vrcOvmf;
+    }
+
+    /*
      * Machine basics.
      */
     Bstr bstrName;
@@ -246,9 +376,17 @@ static const char *i_mapAdapterType(NetworkAdapterType_T enmType)
     if (FAILED(hrc))
         return VERR_GENERAL_FAILURE;
 
+    /* Tuning knobs: ExtraData override first, then the formal platform
+     * setting, then a sensible default. */
     com::Utf8Str strMachine;
     if (!Global::i_getQemuExtra(pMachine, QEMU_EXTRADATA_MACHINE, &strMachine))
-        strMachine = enmChipset == ChipsetType_ICH9 ? "q35" : "pc";
+    {
+        Bstr bstrMachine;
+        pPlatform->COMGETTER(QemuMachineType)(bstrMachine.asOutParam());
+        strMachine = bstrMachine;
+        if (strMachine.isEmpty())
+            strMachine = enmChipset == ChipsetType_ICH9 ? "q35" : "pc";
+    }
     if (   !strMachine.equals("q35")
         && !strMachine.equals("pc"))
         return i_reject(pErrMsg, "Unsupported QEMU machine type '%s' (use q35 or pc)", strMachine.c_str());
@@ -256,7 +394,15 @@ static const char *i_mapAdapterType(NetworkAdapterType_T enmType)
 
     com::Utf8Str strCpuModel;
     if (!Global::i_getQemuExtra(pMachine, QEMU_EXTRADATA_CPU_MODEL, &strCpuModel))
-        strCpuModel = "max";
+    {
+        Bstr bstrCpuModel;
+        pPlatform->COMGETTER(QemuCpuModel)(bstrCpuModel.asOutParam());
+        strCpuModel = bstrCpuModel;
+        if (strCpuModel.isEmpty())
+            strCpuModel = "max";
+    }
+    if (strCpuModel.isEmpty() || strCpuModel.find(' ') != com::Utf8Str::npos)
+        return i_reject(pErrMsg, "Invalid QEMU CPU model '%s'", strCpuModel.c_str());
     pCfg->strCpuModel = strCpuModel;
 
     BOOL fRtcUtc = TRUE;
@@ -281,6 +427,15 @@ static const char *i_mapAdapterType(NetworkAdapterType_T enmType)
     i_arg(pCfg, "-rtc");
     i_arg(pCfg, fRtcUtc ? "base=utc" : "base=localtime");
 
+    /* EFI: two pflash drives (read-only code image + per-VM variable store). */
+    if (fEfi)
+    {
+        i_arg(pCfg, "-drive");
+        i_argFmt(pCfg, "if=pflash,format=raw,readonly=on,file=%s", pCfg->strOvmfCode.c_str());
+        i_arg(pCfg, "-drive");
+        i_argFmt(pCfg, "if=pflash,format=raw,file=%s", pCfg->strOvmfVars.c_str());
+    }
+
     /*
      * Storage controllers and media.
      */
@@ -289,27 +444,43 @@ static const char *i_mapAdapterType(NetworkAdapterType_T enmType)
     if (FAILED(hrc))
         return VERR_GENERAL_FAILURE;
     std::map<com::Utf8Str, com::Utf8Str> mapCtrlId;   /* controller name -> QEMU device id */
+    std::map<com::Utf8Str, StorageBus_T> mapCtrlBus;  /* controller name -> VirtualBox bus */
     for (size_t i = 0; i < aControllers.size(); i++)
     {
         Bstr bstrCtrlName;
         aControllers[i]->COMGETTER(Name)(bstrCtrlName.asOutParam());
         StorageBus_T enmBus = StorageBus_Null;
         aControllers[i]->COMGETTER(Bus)(&enmBus);
+        StorageControllerType_T enmCtrlType = StorageControllerType_Null;
+        aControllers[i]->COMGETTER(ControllerType)(&enmCtrlType);
         com::Utf8Str strCtrlName(bstrCtrlName);
         com::Utf8Str strId;
-        if (enmBus == StorageBus_IDE)
-            strId = com::Utf8StrFmt("ide%zu", i);
-        else if (enmBus == StorageBus_SATA)
-            strId = com::Utf8StrFmt("ahci%zu", i);
-        else
-            return i_reject(pErrMsg, "Storage controller '%s': only IDE and SATA/AHCI buses are supported",
-                            strCtrlName.c_str());
         i_arg(pCfg, "-device");
         if (enmBus == StorageBus_IDE)
+        {
+            strId = com::Utf8StrFmt("ide%zu", i);
             i_argFmt(pCfg, "piix3-ide,id=%s", strId.c_str());
-        else
+        }
+        else if (enmBus == StorageBus_SATA)
+        {
+            strId = com::Utf8StrFmt("ahci%zu", i);
             i_argFmt(pCfg, "ahci,id=%s", strId.c_str());
+        }
+        else if (enmBus == StorageBus_VirtioSCSI)
+        {
+            strId = com::Utf8StrFmt("scsi%zu", i);
+            i_argFmt(pCfg, "virtio-scsi-pci,id=%s", strId.c_str());
+        }
+        else if (enmBus == StorageBus_PCIe && enmCtrlType == StorageControllerType_NVMe)
+        {
+            strId = com::Utf8StrFmt("nvme%zu", i);
+            i_argFmt(pCfg, "nvme,id=%s,serial=vbox-%s", strId.c_str(), strId.c_str());
+        }
+        else
+            return i_reject(pErrMsg, "Storage controller '%s': only IDE, SATA/AHCI, virtio-scsi and NVMe "
+                                     "controllers are supported by the QEMU backend", strCtrlName.c_str());
         mapCtrlId[strCtrlName] = strId;
+        mapCtrlBus[strCtrlName] = enmBus;
     }
 
     /* Boot order: assign bootindex to the first attachment of each type. */
@@ -388,20 +559,37 @@ static const char *i_mapAdapterType(NetworkAdapterType_T enmType)
         i_argFmt(pCfg, "if=none,id=%s,file=%s,format=%s%s", strDriveId.c_str(), strLocation.c_str(), pszDrv,
                  (enmType == DeviceType_DVD || fReadOnly) ? ",readonly=on" : "");
         i_arg(pCfg, "-device");
+        StorageBus_T const enmBus = mapCtrlBus[strCtrlName];
+        const char *pcszCtrlId = itCtrl->second.c_str();
         com::Utf8Str strDev;
-        if (enmType == DeviceType_DVD)
-            strDev = com::Utf8StrFmt("ide-cd,drive=%s", strDriveId.c_str());
-        else
-            strDev = com::Utf8StrFmt("ide-hd,drive=%s", strDriveId.c_str());
-        if (itCtrl->second.startsWith("ahci"))
+        if (enmBus == StorageBus_VirtioSCSI)
+            strDev = com::Utf8StrFmt("%s,drive=%s,bus=%s.0,channel=0,scsi-id=%ld,lun=%ld",
+                                     enmType == DeviceType_DVD ? "scsi-cd" : "scsi-hd",
+                                     strDriveId.c_str(), pcszCtrlId, lPort, lDevice);
+        else if (enmBus == StorageBus_PCIe) /* NVMe */
         {
             if (lDevice != 0)
-                return i_reject(pErrMsg, "AHCI attachments must use device 0 (port %ld device %ld)", lPort, lDevice);
-            strDev.append(com::Utf8StrFmt(",bus=%s.%ld", itCtrl->second.c_str(), lPort));
+                return i_reject(pErrMsg, "NVMe attachments must use device 0 (port %ld device %ld)", lPort, lDevice);
+            if (enmType == DeviceType_DVD)
+                return i_reject(pErrMsg, "DVD drives are not supported on NVMe controllers");
+            strDev = com::Utf8StrFmt("nvme-ns,drive=%s,bus=%s,nsid=%ld", strDriveId.c_str(), pcszCtrlId, lPort + 1);
         }
         else
-            strDev.append(com::Utf8StrFmt(",bus=%s.%ld,unit=%ld", itCtrl->second.c_str(), lPort, lDevice));
-        if (iBootIndex >= 0)
+        {
+            strDev = com::Utf8StrFmt("%s,drive=%s", enmType == DeviceType_DVD ? "ide-cd" : "ide-hd",
+                                     strDriveId.c_str());
+            if (enmBus == StorageBus_SATA)
+            {
+                if (lDevice != 0)
+                    return i_reject(pErrMsg, "AHCI attachments must use device 0 (port %ld device %ld)", lPort, lDevice);
+                strDev.append(com::Utf8StrFmt(",bus=%s.%ld", pcszCtrlId, lPort));
+            }
+            else /* IDE */
+                strDev.append(com::Utf8StrFmt(",bus=%s.%ld,unit=%ld", pcszCtrlId, lPort, lDevice));
+        }
+        /* bootindex is honored by IDE/AHCI/virtio-scsi; NVMe namespaces boot via
+         * firmware without an explicit bootindex. */
+        if (iBootIndex >= 0 && enmBus != StorageBus_PCIe)
             strDev.append(com::Utf8StrFmt(",bootindex=%d", iBootIndex));
         i_arg(pCfg, strDev.c_str());
     }
@@ -444,8 +632,41 @@ static const char *i_mapAdapterType(NetworkAdapterType_T enmType)
             strMac = szMac;
         }
         com::Utf8Str strNetId = com::Utf8StrFmt("net%u", cNetDevs++);
+        com::Utf8Str strNetdev = com::Utf8StrFmt("user,id=%s", strNetId.c_str());
+        /* NAT port forwarding: INATEngine redirect rules -> slirp hostfwd. */
+        ComPtr<INATEngine> pNat;
+        pAdapter->COMGETTER(NATEngine)(pNat.asOutParam());
+        if (!pNat.isNull())
+        {
+            com::SafeArray<BSTR> aRedirects;
+            pNat->COMGETTER(Redirects)(ComSafeArrayAsOutParam(aRedirects));
+            for (size_t r = 0; r < aRedirects.size(); r++)
+            {
+                com::Utf8Str strRule(aRedirects[r]);
+                /* Rule format: "name,proto,hostip,hostport,guestip,guestport". */
+                std::vector<com::Utf8Str> aFields;
+                size_t off = 0;
+                for (;;)
+                {
+                    size_t pos = strRule.find(',', off);
+                    if (pos == com::Utf8Str::npos)
+                    {
+                        aFields.push_back(strRule.substr(off));
+                        break;
+                    }
+                    aFields.push_back(strRule.substr(off, pos - off));
+                    off = pos + 1;
+                }
+                if (aFields.size() != 6)
+                    continue;
+                const char *pszProto = aFields[1].equals("1") ? "tcp" : "udp";
+                strNetdev.append(com::Utf8StrFmt(",hostfwd=%s:%s:%s-%s:%s", pszProto,
+                                                 aFields[2].c_str(), aFields[3].c_str(),
+                                                 aFields[4].c_str(), aFields[5].c_str()));
+            }
+        }
         i_arg(pCfg, "-netdev");
-        i_argFmt(pCfg, "user,id=%s", strNetId.c_str());
+        i_arg(pCfg, strNetdev.c_str());
         i_arg(pCfg, "-device");
         i_argFmt(pCfg, "%s,netdev=%s,mac=%s", pszModel, strNetId.c_str(), strMac.c_str());
     }
@@ -458,7 +679,12 @@ static const char *i_mapAdapterType(NetworkAdapterType_T enmType)
     i_arg(pCfg, "-display");
     i_arg(pCfg, "none");
     com::Utf8Str strDisplay;
-    Global::i_getQemuExtra(pMachine, QEMU_EXTRADATA_DISPLAY, &strDisplay);
+    if (!Global::i_getQemuExtra(pMachine, QEMU_EXTRADATA_DISPLAY, &strDisplay))
+    {
+        Bstr bstrDisplay;
+        pPlatform->COMGETTER(QemuDisplay)(bstrDisplay.asOutParam());
+        strDisplay = bstrDisplay;
+    }
     if (!strDisplay.equalsIgnoreCase("None"))
     {
         i_arg(pCfg, "-vnc");
@@ -511,7 +737,36 @@ static const char *i_mapAdapterType(NetworkAdapterType_T enmType)
             BOOL fAudioEnabled = FALSE;
             pAudio->COMGETTER(Enabled)(&fAudioEnabled);
             if (fAudioEnabled)
-                LogRel(("QEMU/settings: Audio is not supported by the QEMU backend yet; ignoring\n"));
+            {
+                AudioControllerType_T enmAudioCtrl = AudioControllerType_HDA;
+                pAudio->COMGETTER(AudioController)(&enmAudioCtrl);
+                const char *pcszDev = NULL;
+                bool fHda = false;
+                if (enmAudioCtrl == AudioControllerType_HDA)
+                {
+                    pcszDev = strMachine.equals("q35") ? "ich9-intel-hda" : "intel-hda";
+                    fHda = true;
+                }
+                else if (enmAudioCtrl == AudioControllerType_AC97)
+                    pcszDev = "AC97,audiodev=audio0";
+                else if (enmAudioCtrl == AudioControllerType_SB16)
+                    pcszDev = "sb16,audiodev=audio0";
+                if (pcszDev)
+                {
+                    i_arg(pCfg, "-audiodev");
+                    i_arg(pCfg, "coreaudio,id=audio0");
+                    i_arg(pCfg, "-device");
+                    i_arg(pCfg, pcszDev);
+                    if (fHda)
+                    {
+                        i_arg(pCfg, "-device");
+                        i_arg(pCfg, "hda-duplex,audiodev=audio0");
+                    }
+                }
+                else
+                    LogRel(("QEMU/settings: Audio controller %d is not supported by the QEMU backend; ignoring audio\n",
+                            (int)enmAudioCtrl));
+            }
         }
     }
     ComPtr<IVRDEServer> pVRDE;
