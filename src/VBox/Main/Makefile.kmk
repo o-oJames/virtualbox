@@ -1289,7 +1289,29 @@ if !defined(VBOX_ONLY_SDK) && !defined(VBOX_ONLY_EXTPACKS) # Note this goes on f
  	src-client/AudioDriver.cpp \
  	$(if $(VBOX_WITH_AUDIO_VRDE),src-client/DrvAudioVRDE.cpp,)
 
- VBoxC_SOURCES.win = \
+ # Experimental QEMU x86-on-ARM execution backend (doc/qemu-x86-on-arm-plan.md).
+# The define is needed by both the client (backend) and the server (gating).
+if1of ($(VBOX_WITH_QEMU_X86_ON_ARM), 1)
+ VBoxC_DEFS   += VBOX_WITH_QEMU_X86_ON_ARM
+ VBoxSVC_DEFS += VBOX_WITH_QEMU_X86_ON_ARM
+ ifdef VBOX_WITH_AUTOMATIC_DEFS_QUOTING
+  VBoxC_DEFS += VBOX_PATH_QEMU_SYSTEM_X86_64="$(VBOX_PATH_QEMU_SYSTEM_X86_64)"
+  VBoxC_DEFS += VBOX_QEMU_MIN_VERSION="$(VBOX_QEMU_MIN_VERSION)"
+  VBoxC_DEFS += VBOX_QEMU_MAX_TESTED_VERSION="$(VBOX_QEMU_MAX_TESTED_VERSION)"
+ else
+  VBoxC_DEFS += VBOX_PATH_QEMU_SYSTEM_X86_64=\"$(VBOX_PATH_QEMU_SYSTEM_X86_64)\"
+  VBoxC_DEFS += VBOX_QEMU_MIN_VERSION=\"$(VBOX_QEMU_MIN_VERSION)\"
+  VBoxC_DEFS += VBOX_QEMU_MAX_TESTED_VERSION=\"$(VBOX_QEMU_MAX_TESTED_VERSION)\"
+ endif
+ VBoxC_SOURCES += \
+ 	src-client/qemu/QemuBackend.cpp \
+ 	src-client/qemu/QemuProcess.cpp \
+ 	src-client/qemu/QemuQmp.cpp \
+ 	src-client/qemu/QemuSettings.cpp \
+ 	src-client/qemu/QemuStateMachine.cpp
+endif
+
+VBoxC_SOURCES.win = \
  	src-client/win/dllmain.cpp \
  	src-client/win/VBoxC.def \
  	src-client/win/VBoxC.rc

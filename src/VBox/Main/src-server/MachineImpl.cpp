@@ -3128,6 +3128,10 @@ HRESULT Machine::launchVMProcess(const ComPtr<ISession> &aSession,
                     if (SUCCEEDED(hrc) && bstrEnableX86OnArm.equals("1"))
                         break;
                 }
+#  ifdef VBOX_WITH_QEMU_X86_ON_ARM
+                if (Global::i_isQemuBackendEnabled(mParent, this))
+                    break;
+#  endif
                 return setError(VBOX_E_PLATFORM_ARCH_NOT_SUPPORTED,
                                 tr("Cannot run the machine because its platform architecture %s is not supported on %s"),
                                 Global::stringifyPlatformArchitecture(platformArch),

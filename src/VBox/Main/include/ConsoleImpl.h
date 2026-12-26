@@ -76,6 +76,10 @@ class VMMDevMouseInterface;
 class DisplayMouseInterface;
 class VMPowerUpTask;
 class VMPowerDownTask;
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+class VMPowerDownQemuTask;
+class QemuBackend;
+#endif
 class NvramStore;
 #ifdef VBOX_WITH_VIRT_ARMV8
 class ResourceStore;
@@ -699,6 +703,14 @@ public:
 
     static void i_powerUpThreadTask(VMPowerUpTask *pTask);
     static void i_powerDownThreadTask(VMPowerDownTask *pTask);
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    static void i_powerUpThreadTaskQemu(VMPowerUpTask *pTask);
+    static void i_powerDownThreadTaskQemu(VMPowerDownQemuTask *pTask);
+    HRESULT i_powerDownQemu(IProgress *aProgress, AutoWriteLock &alock);
+    void i_onQemuTerminated(bool fExpected);
+    bool i_isQemuBackend() const { return m_fQemuBackend; }
+    friend class QemuBackend;
+#endif
 
 private:
 
@@ -1133,6 +1145,14 @@ private:
     NetworkAttachmentTypeVector meAttachmentType;
 
     VMMDev *                    m_pVMMDev;
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    /** Whether the experimental QEMU execution backend is selected. */
+    bool                        m_fQemuBackend;
+    /** The QEMU backend instance (NULL unless m_fQemuBackend is set). */
+    QemuBackend                *m_pQemuBackend;
+    /** Whether the next QEMU termination is expected (PoweredOff) or a crash (Aborted). */
+    bool                        m_fQemuExpectedExit;
+#endif
     AudioVRDE * const           mAudioVRDE;
 #ifdef VBOX_WITH_USB_CARDREADER
     UsbCardReader * const       mUsbCardReader;

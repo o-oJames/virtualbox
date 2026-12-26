@@ -1063,9 +1063,15 @@ HRESULT SystemProperties::getSupportedPlatformArchitectures(std::vector<Platform
     HRESULT hrc = mParent->GetExtraData(Bstr("VBoxInternal2/EnableX86OnArm").raw(), bstrEnableX86OnArm.asOutParam());
     if (FAILED(hrc) || !bstrEnableX86OnArm.equals("1"))
     {
-        Assert(aSupportedPlatformArchitectures[0] == PlatformArchitecture_x86);
-        if (aSupportedPlatformArchitectures[0] == PlatformArchitecture_x86)
-            aSupportedPlatformArchitectures.erase(aSupportedPlatformArchitectures.begin());
+# ifdef VBOX_WITH_QEMU_X86_ON_ARM
+        /* The QEMU execution backend also makes x86 guests available on ARM. */
+        if (!Global::i_isQemuBackendEnabled(mParent, NULL /*pMachine*/))
+# endif
+        {
+            Assert(aSupportedPlatformArchitectures[0] == PlatformArchitecture_x86);
+            if (aSupportedPlatformArchitectures[0] == PlatformArchitecture_x86)
+                aSupportedPlatformArchitectures.erase(aSupportedPlatformArchitectures.begin());
+        }
     }
 #endif
 #if !defined(RT_ARCH_ARM64) && defined(VBOX_WITH_VIRT_ARMV8) && !defined(VBOX_WITH_ARM_ON_X86_ENABLED)

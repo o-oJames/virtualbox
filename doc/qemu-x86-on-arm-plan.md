@@ -1318,6 +1318,10 @@ Go/no-go criteria:
 
 ### Phase 1: Internal prototype backend
 
+Status: **completed 2026-12-26 — acceptance passed.** Prototype, headless
+VBoxManage boot, crash→Aborted and regression checks verified; design and
+known limitations: `doc/qemu-x86-on-arm-phase1-design.md`.
+
 Duration estimate: 4–8 weeks.
 
 Tasks:

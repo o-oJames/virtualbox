@@ -56,6 +56,11 @@
 # include <iprt/coredumper.h>
 #endif
 
+/* Include the QEMU backend header early for stable IPRT type visibility. */
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+# include "qemu/QemuBackend.h"
+#endif
+
 #include "ConsoleImpl.h"
 
 #include "ClipboardImpl.h"
@@ -342,6 +347,29 @@ public:
     }
 };
 
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+/**
+ * Power down task for the QEMU backend.  Unlike VMPowerDownTask this does
+ * not take a SafeVMPtr, since there is no UVM in the QEMU execution path.
+ */
+class VMPowerDownQemuTask : public VMTask
+{
+public:
+    VMPowerDownQemuTask(Console *aConsole,
+                        const ComPtr<IProgress> &aServerProgress)
+        : VMTask(aConsole, NULL /* aProgress */, aServerProgress,
+                 false /* aUsesVMPtr */)
+    {
+        m_strTaskName = "VMPwrDwnQemu";
+    }
+
+    void handler()
+    {
+        Console::i_powerDownThreadTaskQemu(this);
+    }
+};
+#endif /* VBOX_WITH_QEMU_X86_ON_ARM */
+
 // Handler for global events
 ////////////////////////////////////////////////////////////////////////////////
 inline static const char *networkAdapterTypeToName(NetworkAdapterType_T adapterType);
@@ -477,6 +505,11 @@ Console::Console()
     , mfPowerOffCausedByReset(false)
     , mpVmm2UserMethods(NULL)
     , m_pVMMDev(NULL)
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    , m_fQemuBackend(false)
+    , m_pQemuBackend(NULL)
+    , m_fQemuExpectedExit(true)
+#endif
     , mAudioVRDE(NULL)
 #ifdef VBOX_WITH_USB_CARDREADER
     , mUsbCardReader(NULL)
@@ -632,6 +665,14 @@ HRESULT Console::initWithMachine(IMachine *aMachine, IInternalMachineControl *aC
                     hrc = pVirtualBox->GetExtraData(Bstr("VBoxInternal2/EnableX86OnArm").raw(), bstrEnableX86OnArm.asOutParam());
                     if (FAILED(hrc) || !bstrEnableX86OnArm.equals("1"))
                     {
+# ifdef VBOX_WITH_QEMU_X86_ON_ARM
+                        if (Global::i_isQemuBackendEnabled(pVirtualBox, mMachine))
+                        {
+                            unconst(m_fQemuBackend) = true;
+                            hrc = S_OK;
+                            break;
+                        }
+# endif
                         hrc = setError(VBOX_E_PLATFORM_ARCH_NOT_SUPPORTED,
                                        tr("Cannot run the machine because its platform architecture %s is not supported on %s"),
                                        Global::stringifyPlatformArchitecture(platformArch),
@@ -678,8 +719,13 @@ HRESULT Console::initWithMachine(IMachine *aMachine, IInternalMachineControl *aC
         return hrc;
 
     /* Load the VMM. We won't continue without it being successfully loaded here. */
-    hrc = i_loadVMM(pszVMM);
-    AssertComRCReturnRC(hrc);
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (!m_fQemuBackend)
+#endif
+    {
+        hrc = i_loadVMM(pszVMM);
+        AssertComRCReturnRC(hrc);
+    }
 
 #ifdef VBOX_WITH_VIRT_ARMV8
     unconst(mptrResourceStore).createObject();
@@ -820,6 +866,17 @@ HRESULT Console::initWithMachine(IMachine *aMachine, IInternalMachineControl *aC
         AssertComRC(hrc);
     }
 
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (m_fQemuBackend)
+    {
+        m_pQemuBackend = new QemuBackend();
+        AssertReturn(m_pQemuBackend, E_FAIL);
+        int vrc = m_pQemuBackend->i_init(this);
+        AssertRCReturn(vrc, E_FAIL);
+        LogRel(("Console: Using the experimental QEMU x86-on-ARM execution backend\n"));
+    }
+#endif
+
     /* Confirm a successful initialization when it's the case */
     autoInitSpan.setSucceeded();
 
@@ -927,6 +984,15 @@ void Console::uninit()
     }
 # endif
 #endif /* VBOX_WITH_RECORDING */
+
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (m_pQemuBackend)
+    {
+        m_pQemuBackend->i_uninit();
+        delete m_pQemuBackend;
+        m_pQemuBackend = NULL;
+    }
+#endif
 
     // if the VM had a VMMDev with an HGCM thread, then remove that here
     if (m_pVMMDev)
@@ -2460,10 +2526,18 @@ HRESULT Console::powerDown(ComPtr<IProgress> &aProgress)
         i_setMachineStateLocally(MachineState_Stopping);
 
         /* Create the power down task: */
-        VMPowerDownTask *pTask = NULL;
+        VMTask *pTask = NULL;
         try
         {
-            pTask = new VMPowerDownTask(this, ptrProgress);
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+            if (m_fQemuBackend)
+            {
+                m_fQemuExpectedExit = true;
+                pTask = new VMPowerDownQemuTask(this, ptrProgress);
+            }
+            else
+#endif
+                pTask = new VMPowerDownTask(this, ptrProgress);
             if (!pTask->isOk())
             {
                 hrc = setError(FAILED(pTask->hrc()) ? pTask->hrc() : E_FAIL, tr("Could not create VMPowerDownTask object\n"));
@@ -2512,6 +2586,16 @@ HRESULT Console::reset()
         /** @todo r=bird: This should be allowed on paused VMs as well. Later.  */
        )
         return i_setInvalidMachineStateError();
+
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (m_fQemuBackend)
+    {
+        alock.release();
+        int vrc = m_pQemuBackend->i_reset();
+        alock.acquire();
+        return RT_SUCCESS(vrc) ? S_OK : setErrorBoth(VBOX_E_VM_ERROR, vrc, tr("Could not reset the machine (%Rrc)"), vrc);
+    }
+#endif
 
     /* protect mpUVM */
     SafeVMPtr ptrVM(this);
@@ -2793,6 +2877,16 @@ HRESULT Console::powerButton()
         && mMachineState != MachineState_LiveSnapshotting
        )
         return i_setInvalidMachineStateError();
+
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (m_fQemuBackend)
+    {
+        alock.release();
+        int vrc = m_pQemuBackend->i_powerButton();
+        alock.acquire();
+        return RT_SUCCESS(vrc) ? S_OK : setErrorBoth(VBOX_E_PDM_ERROR, vrc, tr("Controlled power off failed (%Rrc)"), vrc);
+    }
+#endif
 
     /* get the VM handle. */
     SafeVMPtr ptrVM(this);
@@ -7416,6 +7510,19 @@ HRESULT Console::i_pause(Reason_T aReason)
             return i_setInvalidMachineStateError();
     }
 
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (m_fQemuBackend)
+    {
+        alock.release();
+        int vrc = m_pQemuBackend->i_pause();
+        alock.acquire();
+        if (RT_FAILURE(vrc))
+            return setErrorBoth(VBOX_E_VM_ERROR, vrc, tr("Could not suspend the machine execution (%Rrc)"), vrc);
+        i_setMachineState(MachineState_Paused);
+        return S_OK;
+    }
+#endif
+
     /* get the VM handle. */
     SafeVMPtr ptrVM(this);
     HRESULT hrc = ptrVM.hrc();
@@ -7462,6 +7569,19 @@ HRESULT Console::i_resume(Reason_T aReason, AutoWriteLock &alock)
 
     AutoCaller autoCaller(this);
     if (FAILED(autoCaller.hrc())) return autoCaller.hrc();
+
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (m_fQemuBackend)
+    {
+        alock.release();
+        int vrc = m_pQemuBackend->i_resume();
+        alock.acquire();
+        if (RT_FAILURE(vrc))
+            return setErrorBoth(VBOX_E_VM_ERROR, vrc, tr("Could not resume the machine execution (%Rrc)"), vrc);
+        i_setMachineState(MachineState_Running);
+        return S_OK;
+    }
+#endif
 
     /* get the VM handle. */
     SafeVMPtr ptrVM(this);
@@ -8636,8 +8756,21 @@ HRESULT Console::i_powerUp(IProgress **aProgress, bool aPaused)
     }
 #endif
 
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (m_fQemuBackend)
+    {
+        if (mMachineState == MachineState_Saved || mMachineState == MachineState_AbortedSaved)
+            return setError(VBOX_E_INVALID_VM_STATE, tr("Saved state is not supported by the QEMU backend"));
+        if (fTeleporterEnabled)
+            return setError(VBOX_E_INVALID_VM_STATE, tr("Teleportation is not supported by the QEMU backend"));
+    }
+#endif
+
     PCVMMR3VTABLE const pVMM = mpVMM;
-    AssertPtrReturn(pVMM, E_UNEXPECTED);
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (!m_fQemuBackend)
+#endif
+        AssertPtrReturn(pVMM, E_UNEXPECTED);
 
     ComObjPtr<Progress> pPowerupProgress;
     bool fBeganPoweringUp = false;
@@ -9109,6 +9242,11 @@ HRESULT Console::i_powerDown(IProgress *aProgress /*= NULL*/)
     ComPtr<IInternalProgressControl> pProgressControl(aProgress);
 
     AutoWriteLock alock(this COMMA_LOCKVAL_SRC_POS);
+
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (m_fQemuBackend)
+        return i_powerDownQemu(aProgress, alock);
+#endif
 
     /* Total # of steps for the progress object. Must correspond to the
      * number of "advance percent count" comments in this method! */
@@ -11323,6 +11461,14 @@ void Console::i_powerUpThreadTask(VMPowerUpTask *pTask)
     /* sanity */
     Assert(pConsole->mpUVM == NULL);
 
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    if (pConsole->m_fQemuBackend)
+    {
+        pConsole->i_powerUpThreadTaskQemu(pTask);
+        return;
+    }
+#endif
+
     try
     {
         // Create the VMM device object, which starts the HGCM thread; do this only
@@ -12435,3 +12581,175 @@ const PDMDRVREG Console::DrvStatusReg =
     /* u32EndVersion */
     PDM_DRVREG_VERSION
 };
+
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+/**
+ * Power up thread worker for the QEMU execution backend.
+ *
+ * Mirrors the tail of i_powerUpThreadTask() (progress notification and
+ * EndPowerUp) without any of the VMM machinery.
+ */
+void Console::i_powerUpThreadTaskQemu(VMPowerUpTask *pTask)
+{
+    LogFlowFuncEnter();
+
+    AssertReturnVoid(pTask);
+    AssertReturnVoid(!pTask->mConsole.isNull());
+    AssertReturnVoid(!pTask->mProgress.isNull());
+
+    VirtualBoxBase::initializeComForThread();
+
+    ComObjPtr<Console> pConsole = pTask->mConsole;
+    AutoWriteLock alock(pConsole COMMA_LOCKVAL_SRC_POS);
+
+    HRESULT hrc = S_OK;
+    try
+    {
+        /* Lock attached media just like the VMM path does; the server
+         * unlocks them again when the machine state goes offline. */
+        hrc = pConsole->mControl->LockMedia();
+        if (FAILED(hrc))
+            throw hrc;
+
+        ComPtr<IMachine> pMachine = pConsole->i_machine();
+        alock.release();
+        int vrc = pConsole->m_pQemuBackend->i_powerUp(pMachine, pTask->mStartPaused, &pTask->mErrorMsg);
+        alock.acquire();
+        if (RT_SUCCESS(vrc))
+            pConsole->i_setMachineState(pTask->mStartPaused ? MachineState_Paused : MachineState_Running);
+        else
+        {
+            if (!pTask->mErrorMsg.length())
+                pTask->mErrorMsg = Utf8StrFmt(tr("Failed to start the QEMU backend (%Rrc)"), vrc);
+            throw i_setErrorStaticBoth(E_FAIL, vrc, pTask->mErrorMsg.c_str());
+        }
+    }
+    catch (HRESULT hrcXcpt) { hrc = hrcXcpt; }
+
+    if (pConsole->mMachineState == MachineState_Starting)
+    {
+        /* Failed before the VM became running; go back to PoweredOff. */
+        ErrorInfoKeeper eik;
+        pConsole->i_setMachineState(MachineState_PoweredOff);
+    }
+
+    alock.release();
+
+    pTask->mProgress->i_notifyComplete(SUCCEEDED(hrc) ? S_OK : hrc);
+    pConsole->mControl->EndPowerUp(hrc);
+
+    LogFlowFuncLeave();
+}
+
+/**
+ * Power down thread worker for the QEMU execution backend.
+ */
+void Console::i_powerDownThreadTaskQemu(VMPowerDownQemuTask *pTask)
+{
+    LogFlowFuncEnter();
+
+    const ComObjPtr<Console> &that = pTask->mConsole;
+    AutoWriteLock thatLock(that COMMA_LOCKVAL_SRC_POS);
+    thatLock.release();
+
+    that->i_powerDown(pTask->mServerProgress);
+    that->mControl->EndPoweringDown(S_OK, Bstr().raw());
+
+    LogFlowFuncLeave();
+}
+
+/**
+ * QEMU variant of i_powerDown().  Called with the write lock held.
+ */
+HRESULT Console::i_powerDownQemu(IProgress *aProgress, AutoWriteLock &alock)
+{
+    LogFlowThisFuncEnter();
+    RT_NOREF(aProgress);
+
+    AssertReturn(m_pQemuBackend, E_UNEXPECTED);
+
+    if (   mMachineState != MachineState_Running
+        && mMachineState != MachineState_Paused
+        && mMachineState != MachineState_Stuck
+        && mMachineState != MachineState_Starting
+        && mMachineState != MachineState_Stopping)
+        return i_setInvalidMachineStateError();
+
+    LogRel(("Console::powerDown() [QEMU]: mMachineState=%s\n", ::stringifyMachineState(mMachineState)));
+
+    if (mMachineState != MachineState_Stopping)
+        i_setMachineState(MachineState_Stopping);
+
+    mVMPoweredOff = true;
+
+    alock.release();
+    com::Utf8Str strErrMsg;
+    int vrc = m_pQemuBackend->i_powerDown(&strErrMsg);
+    alock.acquire();
+    if (RT_FAILURE(vrc))
+        LogRel(("QEMU: Power down reported: %s (%Rrc)\n", strErrMsg.c_str(), vrc));
+
+    i_setMachineState(m_fQemuExpectedExit ? MachineState_PoweredOff : MachineState_Aborted);
+
+    LogFlowThisFuncLeave();
+    return S_OK;
+}
+
+/**
+ * Called by the QEMU monitor thread when the QEMU process terminated or the
+ * QMP connection was lost without a power down being in progress.
+ *
+ * @param   fExpected   true if a clean guest shutdown was observed
+ *                      (PoweredOff), false for a crash (Aborted).
+ */
+void Console::i_onQemuTerminated(bool fExpected)
+{
+    LogFlowThisFunc(("fExpected=%RTbool\n", fExpected));
+
+    AutoCaller autoCaller(this);
+    if (FAILED(autoCaller.hrc()))
+        return;
+
+    AutoWriteLock alock(this COMMA_LOCKVAL_SRC_POS);
+
+    if (mVMStateChangeCallbackDisabled)
+        return;
+    if (   mMachineState != MachineState_Running
+        && mMachineState != MachineState_Paused
+        && mMachineState != MachineState_Stuck)
+        return; /* a power down is already in progress and owns the transition */
+    if (mVMPoweredOff || mVMIsAlreadyPoweringOff)
+        return;
+
+    mVMPoweredOff = true;
+    m_fQemuExpectedExit = fExpected;
+
+    /* Same server handshake as a guest-initiated power off in the VMM path. */
+    ComPtr<IProgress> pProgress;
+    HRESULT hrc = mControl->BeginPoweringDown(pProgress.asOutParam());
+    AssertComRCReturnVoid(hrc);
+    i_setMachineStateLocally(MachineState_Stopping);
+
+    VMPowerDownQemuTask *pTask = NULL;
+    try
+    {
+        pTask = new VMPowerDownQemuTask(this, pProgress);
+    }
+    catch (std::bad_alloc &)
+    {
+        LogRelFunc(("E_OUTOFMEMORY creating VMPowerDownQemuTask"));
+        return;
+    }
+    if (pTask->isOk())
+    {
+        hrc = pTask->createThread();
+        if (FAILED(hrc))
+            LogRelFunc(("Problem creating thread for VMPowerDownQemuTask\n"));
+    }
+    else
+    {
+        LogFlowThisFunc(("Console is already being uninitialized. (%Rhrc)\n", pTask->hrc()));
+        delete pTask;
+    }
+}
+#endif /* VBOX_WITH_QEMU_X86_ON_ARM */

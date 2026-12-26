@@ -987,3 +987,50 @@ Global::stringifyReason(Reason_T aReason)
 #endif /* unused */
 
 /* vi: set tabstop=4 shiftwidth=4 expandtab: */
+
+
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+/*static*/ bool Global::i_getQemuExtra(IMachine *pMachine, const char *pszKey, com::Utf8Str *pstrValue)
+{
+    AssertPtrReturn(pMachine, false);
+    AssertPtrReturn(pszKey, false);
+    AssertPtrReturn(pstrValue, false);
+    pstrValue->setNull();
+
+    com::Bstr bstrValue;
+    HRESULT hrc = pMachine->GetExtraData(com::Bstr(pszKey).raw(), bstrValue.asOutParam());
+    if (SUCCEEDED(hrc) && bstrValue.isNotEmpty())
+    {
+        *pstrValue = bstrValue;
+        return true;
+    }
+
+    ComPtr<IVirtualBox> pVirtualBox;
+    hrc = pMachine->COMGETTER(Parent)(pVirtualBox.asOutParam());
+    if (SUCCEEDED(hrc) && !pVirtualBox.isNull())
+    {
+        hrc = pVirtualBox->GetExtraData(com::Bstr(pszKey).raw(), bstrValue.asOutParam());
+        if (SUCCEEDED(hrc) && bstrValue.isNotEmpty())
+        {
+            *pstrValue = bstrValue;
+            return true;
+        }
+    }
+    return false;
+}
+
+/*static*/ bool Global::i_isQemuBackendEnabled(IVirtualBox *pVirtualBox, IMachine *pMachine)
+{
+    com::Utf8Str strValue;
+    if (pMachine && i_getQemuExtra(pMachine, QEMU_EXTRADATA_ENABLED, &strValue))
+        return strValue.equals("1");
+    if (pVirtualBox)
+    {
+        com::Bstr bstrValue;
+        HRESULT hrc = pVirtualBox->GetExtraData(com::Bstr(QEMU_EXTRADATA_ENABLED).raw(), bstrValue.asOutParam());
+        if (SUCCEEDED(hrc) && bstrValue.equals("1"))
+            return true;
+    }
+    return false;
+}
+#endif /* VBOX_WITH_QEMU_X86_ON_ARM */

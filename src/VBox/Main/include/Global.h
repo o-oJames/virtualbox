@@ -33,6 +33,9 @@
 
 /* interface definitions */
 #include "VBox/com/VirtualBox.h"
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+# include <VBox/com/string.h>
+#endif
 
 #include <VBox/ostypes.h>
 
@@ -318,6 +321,32 @@ public:
      * @param   aVBoxStatus      VBox status code.
      */
     static HRESULT vboxStatusCodeToCOM(int aVBoxStatus);
+
+#ifdef VBOX_WITH_QEMU_X86_ON_ARM
+    /** @name QEMU x86-on-ARM backend prototype helpers (doc/qemu-x86-on-arm-plan.md).
+     * @{ */
+    /** ExtraData keys of the QEMU backend prototype (plan section 8.1). */
+# define QEMU_EXTRADATA_ENABLED      "VBoxInternal2/QEMU/Enabled"
+# define QEMU_EXTRADATA_PATH         "VBoxInternal2/QEMU/Path"
+# define QEMU_EXTRADATA_MACHINE      "VBoxInternal2/QEMU/Machine"
+# define QEMU_EXTRADATA_CPU_MODEL    "VBoxInternal2/QEMU/CpuModel"
+# define QEMU_EXTRADATA_DISPLAY      "VBoxInternal2/QEMU/Display"
+
+    /**
+     * Checks whether the QEMU execution backend is enabled via ExtraData
+     * (machine level first, then global).  This is intentionally separate
+     * from VBoxInternal2/EnableX86OnArm (the IEM path).
+     */
+    static bool i_isQemuBackendEnabled(IVirtualBox *pVirtualBox, IMachine *pMachine);
+
+    /**
+     * Reads a QEMU ExtraData value, machine level first, then global.
+     *
+     * @returns true if a non-empty value was found.
+     */
+    static bool i_getQemuExtra(IMachine *pMachine, const char *pszKey, com::Utf8Str *pstrValue);
+    /** @} */
+#endif /* VBOX_WITH_QEMU_X86_ON_ARM */
 };
 
 #endif /* !MAIN_INCLUDED_Global_h */

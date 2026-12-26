@@ -593,6 +593,22 @@ VBOX_WITH_VIRT_ARMV8 = 1
 if1of ($(KBUILD_TARGET).$(KBUILD_TARGET_ARCH), empty-set)
  VBOX_WITH_X86_ON_ARM_ENABLED = 1
 endif
+# Enables the experimental QEMU x86-on-ARM execution backend, see
+# doc/qemu-x86-on-arm-plan.md.  This is intentionally separate from the
+# IEM-based VBOX_WITH_X86_ON_ARM_ENABLED path above and defaults to off.
+# Local development override (LocalConfig.kmk):
+#   VBOX_WITH_QEMU_X86_ON_ARM := 1
+#   VBOX_PATH_QEMU_SYSTEM_X86_64 := /opt/homebrew/bin/qemu-system-x86_64
+if1of ($(KBUILD_TARGET).$(KBUILD_TARGET_ARCH), darwin.arm64)
+ VBOX_WITH_QEMU_X86_ON_ARM ?= 0
+else if1of ($(VBOX_WITH_QEMU_X86_ON_ARM), 1)
+ $(error VBOX_WITH_QEMU_X86_ON_ARM is only supported on darwin.arm64)
+endif
+# Defaults are set unconditionally (LocalConfig.kmk is included later and may
+# override them); the Main makefile only consumes them when the flag is on.
+VBOX_PATH_QEMU_SYSTEM_X86_64 ?= /opt/homebrew/bin/qemu-system-x86_64
+VBOX_QEMU_MIN_VERSION ?= 9.0.0
+VBOX_QEMU_MAX_TESTED_VERSION ?= 11.2.0
 # Makes ARM emulation on x86 hosts available in the GUI.
 if1of ($(KBUILD_TARGET).$(KBUILD_TARGET_ARCH), empty-set)
  VBOX_WITH_ARM_ON_X86_ENABLED = 1
